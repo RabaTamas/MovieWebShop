@@ -40,9 +40,9 @@ describe("orderService", () => {
     it("állapot szerint szűrt listát kér", async () => {
         fetchMock.mockResolvedValue(jsonResponse([]));
 
-        await orderService.getOrdersByStatus("Pending", "tok3n");
+        await orderService.getOrdersByStatus("Cancelled", "tok3n");
 
-        expect(fetchMock.mock.calls[0][0]).toBe(`${API_BASE_URL}/api/admin/orders/status/Pending`);
+        expect(fetchMock.mock.calls[0][0]).toBe(`${API_BASE_URL}/api/admin/orders/status/Cancelled`);
     });
 
     it.each([

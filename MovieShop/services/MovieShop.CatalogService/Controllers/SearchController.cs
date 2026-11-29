@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MovieShop.CatalogService.DTOs;
 using MovieShop.CatalogService.Services;
@@ -22,8 +23,10 @@ public class SearchController : ControllerBase
     public async Task<ActionResult<IEnumerable<string>>> Autocomplete([FromQuery] string q)
         => Ok(await _es.AutocompleteAsync(q));
 
-    // POST /api/Search/reindex — a monolitban sem volt jogosultsághoz kötve
+    // POST /api/Search/reindex — a monolitban nem volt jogosultsághoz kötve, így bárki
+    // törölhette és újraépíthette az indexet (a gateway is továbbítja). Csak adminnak.
     [HttpPost("reindex")]
+    [Authorize(Policy = "RequireAdminRole")]
     public async Task<ActionResult> Reindex()
     {
         await _es.ReindexAllAsync();

@@ -1,19 +1,15 @@
 import { Badge } from "@/components/ui/badge";
 
 // A backend az OrderStatus enumot névként vagy számként is küldheti
-const STATUS_NAMES = ["Pending", "Processing", "Shipped", "Delivered", "Completed", "Cancelled"];
+// (a sorrend egyezik a backend enumjával: Completed = 0, Cancelled = 1)
+const STATUS_NAMES = ["Completed", "Cancelled"];
 
 const toneFor = (name) => {
     switch ((name || "").toLowerCase()) {
         case "completed":
-        case "delivered":
             return "success";
         case "cancelled":
-        case "canceled":
-        case "failed":
             return "danger";
-        case "pending":
-            return "warning";
         default:
             return "muted";
     }

@@ -2,13 +2,15 @@ using System.ComponentModel.DataAnnotations;
 
 namespace MovieShop.OrderService.Models;
 
+/// <summary>
+/// Rendelés csak sikeres, ellenőrzött fizetés után jön létre, ezért mindig
+/// Completed állapotban születik. A Cancelled állapotot az admin állítja be,
+/// és a rendelés filmjeihez tartozó hozzáférést visszavonja.
+/// </summary>
 public enum OrderStatus
 {
-    Pending,    // fizetésre vár
-    Completed,  // sikeres fizetés, a tartalom elérhető
-    Failed,     // sikertelen fizetés
-    Cancelled,  // a felhasználó vagy az admin lemondta
-    Refunded    // visszatérítve
+    Completed,  // kifizetve, a tartalom elérhető
+    Cancelled   // az admin érvénytelenítette, a hozzáférés megszűnt
 }
 
 /// <summary>
@@ -48,9 +50,7 @@ public class Order
     [Required]
     public string BillingZip { get; set; } = string.Empty;
 
-    public int? ShippingAddressId { get; set; }
-
-    public string Status { get; set; } = OrderStatus.Pending.ToString();
+    public string Status { get; set; } = OrderStatus.Completed.ToString();
 
     /// <summary>A Stripe PaymentIntent azonosítója — a fizetés utólagos ellenőrzéséhez.</summary>
     public string? PaymentIntentId { get; set; }

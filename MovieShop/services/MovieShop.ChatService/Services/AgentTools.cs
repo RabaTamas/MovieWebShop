@@ -55,7 +55,7 @@ public static class AgentTools
             function = new
             {
                 name = "navigate_to_page",
-                description = "Navigate the user to a page. Use ONLY for: cart, checkout, profile, orders, home, auctions. Do NOT use for my-movies, watch, or watch-party - use watch_movie or start_watch_party tools instead.",
+                description = "Navigate the user to a page. Use ONLY for: cart, checkout, profile, orders, home, auctions, my-movies (the list of the user's own movies). Do NOT use it to play a specific movie or to start a watch party - use watch_movie or start_watch_party tools instead.",
                 parameters = new
                 {
                     type = "object",
@@ -64,7 +64,7 @@ public static class AgentTools
                         page = new
                         {
                             type = "string",
-                            description = "Page to navigate to: cart, checkout, profile, orders, home, auctions"
+                            description = "Page to navigate to: cart, checkout, profile, orders, home, auctions, my-movies"
                         }
                     },
                     required = new[] { "page" }

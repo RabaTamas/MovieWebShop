@@ -14,7 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { LoadingState } from '@/components/ui/spinner';
 import { PageContainer, PageHeader } from '@/components/ui/page';
 
-export const ORDER_STATUSES = ['Pending', 'Completed', 'Failed', 'Cancelled', 'Refunded'];
+export const ORDER_STATUSES = ['Completed', 'Cancelled'];
 
 const AdminOrders = () => {
     const [orders, setOrders] = useState([]);

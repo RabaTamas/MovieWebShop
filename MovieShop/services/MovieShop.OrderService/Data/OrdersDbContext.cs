@@ -52,6 +52,17 @@ public class OrdersDbContext : DbContext
         modelBuilder.Entity<Order>()
             .HasIndex(o => new { o.UserId, o.Status });
 
+        // Egy fizetéssel egy rendelés: az egyedi index két egyszerre érkező kérésnél is
+        // kizárja, hogy ugyanazzal a PaymentIntenttel két rendelés jöjjön létre
+        modelBuilder.Entity<Order>()
+            .Property(o => o.PaymentIntentId)
+            .HasMaxLength(255);
+
+        modelBuilder.Entity<Order>()
+            .HasIndex(o => o.PaymentIntentId)
+            .IsUnique()
+            .HasFilter("[PaymentIntentId] IS NOT NULL");
+
         // FIGYELEM: a MovieSnapshot és a OrderMovie.MovieId KÖZÖTT SZÁNDÉKOSAN
         // NINCS idegen kulcs. Egy rendelés akkor is érvényes marad, ha a film
         // snapshotja még nem érkezett meg, vagy már törölték a katalógusból.

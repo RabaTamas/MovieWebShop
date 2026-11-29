@@ -105,6 +105,14 @@ public partial class AgentService : IAgentService
             if (!string.IsNullOrWhiteSpace(content))
                 finalText = content;
 
+            // Félbeszakadt válasz helyett az utolsó teljes mondat (ha nincs ilyen, az
+            // alapértelmezett megerősítő szöveg jelenik meg)
+            if (finishReason == "length")
+            {
+                var end = finalText.LastIndexOfAny(['.', '!', '?']);
+                finalText = end < 0 ? string.Empty : finalText[..(end + 1)].Trim();
+            }
+
             if (finishReason != "tool_calls") break;
 
             var toolCalls = message["tool_calls"]?.AsArray();
@@ -257,11 +265,17 @@ public partial class AgentService : IAgentService
         return ($"Found in our catalog:\n{sb}", null);
     }
 
+    /// <summary>
+    /// A birtoklást ugyanabból a forrásból ellenőrizzük, amelyből a lejátszás is:
+    /// a Catalog Service jogosultságaiból. A monolit (és az első mikroszervizes
+    /// változat) a rendelésekből számolt, így egy aukción nyert filmre azt mondta,
+    /// hogy a felhasználó nem birtokolja, egy lemondott rendelés filmjére pedig
+    /// lejátszást ajánlott, amelyet aztán a Catalog elutasított.
+    /// </summary>
     private async Task<bool> OwnsMovieAsync(int userId, int movieId)
     {
-        // A monolit bármely rendelésben szereplő filmet birtokoltnak tekintett
-        var context = await _services.GetUserContextAsync(userId);
-        return context?.PurchasedMovieIds.Contains(movieId) == true;
+        var entitled = await _services.GetEntitledMovieIdsAsync();
+        return entitled?.Contains(movieId) == true;
     }
 
     private async Task<(string, AgentAction?)> WatchMovieAsync(JsonObject input, int userId)

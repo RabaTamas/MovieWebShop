@@ -100,7 +100,7 @@ public class AdminVideoController : ControllerBase
                 return BadRequest(new { message = "Movie has no video file" });
 
             // Minden fájl törlése, ami a filmhez tartozik (eredeti, lejátszási listák, szegmensek)
-            var allMovieFiles = await _blobStorage.ListFilesAsync($"{movieId}");
+            var allMovieFiles = await ListMovieFilesAsync(movieId);
 
             foreach (var fileName in allMovieFiles)
                 await _blobStorage.DeleteVideoAsync(fileName);
@@ -166,7 +166,23 @@ public class AdminVideoController : ControllerBase
     [HttpGet("{movieId}/files")]
     public async Task<IActionResult> ListMovieFiles(int movieId)
     {
-        var files = await _blobStorage.ListFilesAsync($"{movieId}");
+        var files = await ListMovieFilesAsync(movieId);
         return Ok(new { movieId, files });
+    }
+
+    /// <summary>
+    /// A filmhez tartozó fájlok: `{id}.mp4`, valamint minden `{id}_` kezdetű lejátszási
+    /// lista és szegmens. A tároló előtagos listázása önmagában nem elég: az "1"
+    /// előtag a 10., 11., 100. … film fájljaira is illeszkedik, így az 1-es film
+    /// videójának törlése azokat is eltávolította volna.
+    /// </summary>
+    private async Task<List<string>> ListMovieFilesAsync(int movieId)
+    {
+        var original = $"{movieId}.mp4";
+        var derivedPrefix = $"{movieId}_";
+
+        return (await _blobStorage.ListFilesAsync($"{movieId}"))
+            .Where(name => name == original || name.StartsWith(derivedPrefix, StringComparison.Ordinal))
+            .ToList();
     }
 }

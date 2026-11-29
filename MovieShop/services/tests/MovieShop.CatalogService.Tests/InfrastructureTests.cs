@@ -141,6 +141,93 @@ public class ElasticsearchSyncInterceptorTests
         Assert.True(await called.WaitAsync(5000));
         await es.DidNotReceive().DeleteMovieFromIndexAsync(Arg.Any<int>());
     }
+
+    // Az indexelt dokumentum a kategórianeveket és az értékelések számát is tartalmazza,
+    // ezért ezek változásakor is újra kell indexelni a filmet — pedig ilyenkor a Movie
+    // entitás maga Unchanged marad.
+    [Fact]
+    public async Task SavedChanges_ReindexesMovie_WhenOnlyReviewsCategoryLinksOrCategoryNamesChange()
+    {
+        var es = Substitute.For<IElasticsearchService>();
+        var indexed = new System.Collections.Concurrent.ConcurrentQueue<Movie>();
+        var signal = new SemaphoreSlim(0);
+        es.IndexMovieAsync(Arg.Any<Movie>()).Returns(ci =>
+        {
+            indexed.Enqueue(ci.Arg<Movie>());
+            signal.Release();
+            return Task.CompletedTask;
+        });
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(es);
+        services.AddSingleton<ElasticsearchSyncInterceptor>();
+        var dbName = Guid.NewGuid().ToString();
+        services.AddDbContext<CatalogDbContext>((sp, o) => o
+            .UseInMemoryDatabase(dbName)
+            .AddInterceptors(sp.GetRequiredService<ElasticsearchSyncInterceptor>()));
+        var provider = services.BuildServiceProvider();
+
+        int movieId, categoryId;
+        using (var scope = provider.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<CatalogDbContext>();
+            var movie = new Movie { Title = "Film" };
+            var category = new Category { Name = "Akció" };
+            db.Movies.Add(movie);
+            db.Categories.Add(category);
+            await db.SaveChangesAsync();
+            movieId = movie.Id; categoryId = category.Id;
+        }
+        Assert.True(await signal.WaitAsync(5000));
+        indexed.Clear();
+
+        async Task<Movie> NextIndexedAsync()
+        {
+            Assert.True(await signal.WaitAsync(5000), "a film nem lett újraindexelve");
+            Assert.True(indexed.TryDequeue(out var m));
+            Assert.Equal(movieId, m.Id);
+            return m;
+        }
+
+        // 1) Új értékelés → az értékelések száma frissül az indexben
+        using (var scope = provider.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<CatalogDbContext>();
+            db.Reviews.Add(new Review { MovieId = movieId, UserId = 1, Content = "Jó" });
+            await db.SaveChangesAsync();
+        }
+        Assert.Single((await NextIndexedAsync()).Reviews);
+
+        // 2) Kategória hozzárendelése → a kategórianév bekerül az indexbe
+        using (var scope = provider.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<CatalogDbContext>();
+            var movie = await db.Movies.Include(m => m.Categories).SingleAsync(m => m.Id == movieId);
+            movie.Categories.Add(await db.Categories.SingleAsync(c => c.Id == categoryId));
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal(["Akció"], (await NextIndexedAsync()).Categories.Select(c => c.Name));
+
+        // 3) Kategória átnevezése → a film az új névvel kerül az indexbe
+        using (var scope = provider.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<CatalogDbContext>();
+            (await db.Categories.SingleAsync(c => c.Id == categoryId)).Name = "Akciófilm";
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal(["Akciófilm"], (await NextIndexedAsync()).Categories.Select(c => c.Name));
+
+        // 4) Kategória levétele → a név kikerül az indexből
+        using (var scope = provider.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<CatalogDbContext>();
+            var movie = await db.Movies.Include(m => m.Categories).SingleAsync(m => m.Id == movieId);
+            movie.Categories.Clear();
+            await db.SaveChangesAsync();
+        }
+        Assert.Empty((await NextIndexedAsync()).Categories);
+    }
 }
 
 public class DbInitializerTests
@@ -176,17 +263,24 @@ public class WatchPartyHubTests
         public IClientProxy Group { get; } = Substitute.For<IClientProxy>();
         public IGroupManager Groups { get; } = Substitute.For<IGroupManager>();
 
-        public Connection(string id, string name)
+        public IEntitlementService Entitlements { get; } = Substitute.For<IEntitlementService>();
+
+        public Connection(string id, string name, int userId = 1, bool ownsMovie = true)
         {
             var context = Substitute.For<HubCallerContext>();
             context.ConnectionId.Returns(id);
             context.User.Returns(new System.Security.Claims.ClaimsPrincipal(
-                new System.Security.Claims.ClaimsIdentity([new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Name, name)], "Test")));
+                new System.Security.Claims.ClaimsIdentity(
+                [
+                    new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Name, name),
+                    new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier, userId.ToString())
+                ], "Test")));
+            Entitlements.HasAccessAsync(userId, Arg.Any<int>()).Returns(ownsMovie);
             var clients = Substitute.For<IHubCallerClients>();
             clients.Caller.Returns((ISingleClientProxy)Caller);
             clients.OthersInGroup(Arg.Any<string>()).Returns(Others);
             clients.Group(Arg.Any<string>()).Returns(Group);
-            Hub = new WatchPartyHub { Context = context, Clients = clients, Groups = Groups };
+            Hub = new WatchPartyHub(Entitlements) { Context = context, Clients = clients, Groups = Groups };
         }
     }
 
@@ -229,17 +323,50 @@ public class WatchPartyHubTests
     }
 
     [Fact]
+    public async Task SeekDuringPlayback_ResetsPositionEstimate()
+    {
+        var host = new Connection("h-" + Guid.NewGuid(), "Anna");
+        var code = await host.Hub.CreateRoom(5);
+
+        await host.Hub.Play(code, 0);
+        await Task.Delay(1100);
+        await host.Hub.Seek(code, 30);
+
+        // A becslés az ugrás pillanatától indul, nem a lejátszás kezdetétől
+        var position = (double)host.Hub.GetRoomState(code)!.GetType().GetProperty("Position")!.GetValue(host.Hub.GetRoomState(code))!;
+        Assert.InRange(position, 30, 30.5);
+    }
+
+    [Fact]
     public async Task UnknownRoom_IsHandled()
     {
         var c = new Connection("x-" + Guid.NewGuid(), "Cili");
 
-        await c.Hub.JoinRoom("NOROOM", "Cili");
-        await Sent(c.Caller, "Error");
+        // A hiba a hívás kivételeként jut el a klienshez, így nem hiszi sikeresnek a csatlakozást
+        var ex = await Assert.ThrowsAsync<HubException>(() => c.Hub.JoinRoom("NOROOM", "Cili"));
+        Assert.Equal("Room not found", ex.Message);
         Assert.Null(c.Hub.GetRoomState("NOROOM"));
         await c.Hub.Play("NOROOM", 1);
         await c.Hub.Pause("NOROOM", 1);
         await c.Hub.Seek("NOROOM", 1);
         await c.Hub.SendMessage("NOROOM", "x");
+    }
+
+    [Fact]
+    public async Task OnlyMovieOwners_CanCreateOrJoinRooms()
+    {
+        var host = new Connection("h-" + Guid.NewGuid(), "Anna", userId: 1);
+        var outsider = new Connection("o-" + Guid.NewGuid(), "Dani", userId: 2, ownsMovie: false);
+
+        await Assert.ThrowsAsync<HubException>(() => outsider.Hub.CreateRoom(5));
+
+        var code = await host.Hub.CreateRoom(5);
+        await Assert.ThrowsAsync<HubException>(() => outsider.Hub.JoinRoom(code, "Dani"));
+
+        // A jogosulatlan tag nem került a csoportba, és nem kapta meg a szoba állapotát
+        await outsider.Groups.DidNotReceive().AddToGroupAsync(Arg.Any<string>(), code, Arg.Any<CancellationToken>());
+        await outsider.Caller.DidNotReceive().SendCoreAsync("RoomState", Arg.Any<object?[]>(), Arg.Any<CancellationToken>());
+        await outsider.Entitlements.Received().HasAccessAsync(2, 5);
     }
 
     [Fact]
@@ -353,28 +480,5 @@ public class TmdbServiceTests
         var minimal = await Create(FakeHttpHandler.Json("""{"id":1,"title":"x"}""")).GetMovieExtrasAsync(1);
         Assert.Empty(minimal!.Backdrops);
         Assert.Empty(minimal.Cast);
-    }
-}
-
-public class StreamingServiceTests
-{
-    [Fact]
-    public void SecureUrl_IsSignedForNginxSecureLink()
-    {
-        var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["Streaming:SecretKey"] = "titok", ["Streaming:BaseUrl"] = "http://stream" })
-            .Build();
-        var service = new StreamingService(config, NullLogger<StreamingService>.Instance);
-
-        var url = service.GenerateSecureStreamingUrl("1_master.m3u8", expiryMinutes: 10);
-
-        Assert.StartsWith("http://stream/secure/1_master.m3u8?md5=", url);
-        var md5 = url.Split("md5=")[1].Split('&')[0];
-        Assert.DoesNotContain('=', md5);
-        Assert.DoesNotContain('+', md5);
-        Assert.DoesNotContain('/', md5);
-
-        var defaults = new StreamingService(new ConfigurationBuilder().Build(), NullLogger<StreamingService>.Instance);
-        Assert.StartsWith("http://localhost:8080/secure/x?md5=", defaults.GenerateSecureStreamingUrl("x"));
     }
 }

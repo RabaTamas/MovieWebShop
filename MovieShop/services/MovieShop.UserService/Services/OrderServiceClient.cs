@@ -15,7 +15,7 @@ public interface IOrderServiceClient
     Task<bool> IsAddressUsedAsync(int addressId);
 }
 
-public record AddressUsage(int BillingCount, int ShippingCount);
+public record AddressUsage(int BillingCount);
 
 public class OrderServiceClient : IOrderServiceClient
 {
@@ -48,7 +48,7 @@ public class OrderServiceClient : IOrderServiceClient
             }
 
             var usages = await response.Content.ReadFromJsonAsync<List<AddressUsageResponse>>();
-            return usages?.ToDictionary(u => u.AddressId, u => new AddressUsage(u.BillingCount, u.ShippingCount))
+            return usages?.ToDictionary(u => u.AddressId, u => new AddressUsage(u.BillingCount))
                    ?? [];
         }
         catch (Exception ex)
@@ -70,8 +70,8 @@ public class OrderServiceClient : IOrderServiceClient
             return false;
         }
 
-        return counts.BillingCount > 0 || counts.ShippingCount > 0;
+        return counts.BillingCount > 0;
     }
 
-    private record AddressUsageResponse(int AddressId, int BillingCount, int ShippingCount);
+    private record AddressUsageResponse(int AddressId, int BillingCount);
 }

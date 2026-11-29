@@ -26,13 +26,25 @@ public class OrderController : ControllerBase
         if (!ModelState.IsValid)
             return BadRequest(ModelState);
 
-        if (!string.IsNullOrEmpty(dto.PaymentIntentId))
-        {
-            if (!await _stripeService.ConfirmPaymentIntent(dto.PaymentIntentId))
-                return BadRequest("Payment verification failed.");
-        }
+        // Rendelés csak ellenőrzött fizetéssel jöhet létre
+        if (string.IsNullOrWhiteSpace(dto.PaymentIntentId))
+            return BadRequest("Payment is required to place an order.");
 
-        var order = await _orderService.CreateOrderFromCartAsync(User.GetUserId(), dto);
+        var userId = User.GetUserId();
+
+        // A sikeres állapot önmagában kevés: a fizetésnek ehhez a felhasználóhoz
+        // kell tartoznia, és egyetlen rendelést fedezhet. Az összeget a service
+        // a ténylegesen megrendelt kosárral veti össze.
+        var paymentIntent = await _stripeService.GetSucceededPaymentIntentAsync(dto.PaymentIntentId, userId);
+        if (paymentIntent == null)
+            return BadRequest("Payment verification failed.");
+
+        if (await _orderService.IsPaymentIntentUsedAsync(dto.PaymentIntentId))
+            return BadRequest("This payment has already been used for an order.");
+
+        var paidAmount = paymentIntent.Amount / 100m;
+
+        var order = await _orderService.CreateOrderFromCartAsync(userId, dto, paidAmount);
 
         return order == null
             ? BadRequest("Unable to create order. Cart may be empty or address invalid.")
@@ -142,20 +154,34 @@ public class ShoppingCartController : ControllerBase
 public class PaymentController : ControllerBase
 {
     private readonly IStripeService _stripeService;
+    private readonly IShoppingCartService _cartService;
     private readonly IConfiguration _configuration;
 
-    public PaymentController(IStripeService stripeService, IConfiguration configuration)
+    public PaymentController(IStripeService stripeService, IShoppingCartService cartService, IConfiguration configuration)
     {
         _stripeService = stripeService;
+        _cartService = cartService;
         _configuration = configuration;
     }
 
+    /// <summary>
+    /// A fizetendő összeget a szerver számolja a felhasználó kosarából. A kérés
+    /// törzsében érkező összeget (régebbi kliensekkel való kompatibilitás miatt
+    /// még elfogadjuk) szándékosan figyelmen kívül hagyjuk: különben egy módosított
+    /// kliens tetszőlegesen kis összegre nyithatna fizetést.
+    /// </summary>
     [HttpPost("create-payment-intent")]
-    public async Task<IActionResult> CreatePaymentIntent([FromBody] CreatePaymentIntentRequest request)
+    public async Task<IActionResult> CreatePaymentIntent([FromBody] CreatePaymentIntentRequest? request)
     {
         try
         {
-            var clientSecret = await _stripeService.CreatePaymentIntent(request.Amount);
+            var userId = User.GetUserId();
+            var cart = await _cartService.GetCartByUserIdAsync(userId);
+            if (cart.Items.Count == 0)
+                return BadRequest(new { error = "The cart is empty." });
+
+            var amount = StripeService.ChargeAmount(cart.Items.Sum(i => i.PriceAtOrder));
+            var clientSecret = await _stripeService.CreatePaymentIntent(amount, userId);
 
             return Ok(new
             {

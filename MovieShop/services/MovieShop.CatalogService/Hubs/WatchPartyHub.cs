@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
+using MovieShop.CatalogService.Services;
+using MovieShop.ServiceDefaults;
 
 namespace MovieShop.CatalogService.Hubs;
 
@@ -16,9 +18,28 @@ public class WatchPartyHub : Hub
 {
     private static readonly ConcurrentDictionary<string, WatchPartyRoom> Rooms = new();
 
+    private readonly IEntitlementService _entitlements;
+
+    public WatchPartyHub(IEntitlementService entitlements) => _entitlements = entitlements;
+
+    /// <summary>
+    /// Szobát csak a film birtokosa nyithat, és csak birtokos csatlakozhat hozzá —
+    /// ugyanabból a jogosultsági forrásból, amelyből a lejátszás dolgozik. Korábban
+    /// ezt csak a videó lejátszása ellenőrizte, így egy jogosulatlan tag a szobába
+    /// beléphetett, csevegett és látta a lejátszás állapotát.
+    /// </summary>
+    private async Task EnsureOwnsMovieAsync(int movieId)
+    {
+        var userId = Context.User?.GetUserId() ?? 0;
+        if (userId == 0 || !await _entitlements.HasAccessAsync(userId, movieId))
+            throw new HubException("You need to own this movie to join its watch party.");
+    }
+
     // Új szoba létrehozása gazdaként, visszaadja a 6 karakteres szobakódot
     public async Task<string> CreateRoom(int movieId)
     {
+        await EnsureOwnsMovieAsync(movieId);
+
         var code = GenerateRoomCode();
         var room = new WatchPartyRoom
         {
@@ -37,11 +58,12 @@ public class WatchPartyHub : Hub
     // Csatlakozás meglévő szobához, a csatlakozó megkapja az aktuális állapotot
     public async Task JoinRoom(string roomCode, string displayName)
     {
+        // Kivétel és nem „Error" esemény: a kliens a hívás hibájaként kapja meg, így
+        // nem hiszi sikeresnek a csatlakozást (az eseményre a frontend nem figyelt)
         if (!Rooms.TryGetValue(roomCode, out var room))
-        {
-            await Clients.Caller.SendAsync("Error", "Room not found");
-            return;
-        }
+            throw new HubException("Room not found");
+
+        await EnsureOwnsMovieAsync(room.MovieId);
 
         room.Members[Context.ConnectionId] = displayName;
         await Groups.AddToGroupAsync(Context.ConnectionId, roomCode);
@@ -102,6 +124,7 @@ public class WatchPartyHub : Hub
 
         room.IsPlaying = false;
         room.Position = position;
+        room.LastPositionUpdate = DateTime.UtcNow;
 
         await Clients.OthersInGroup(roomCode).SendAsync("Pause", position);
     }
@@ -112,6 +135,9 @@ public class WatchPartyHub : Hub
         if (room.HostConnectionId != Context.ConnectionId) return;
 
         room.Position = position;
+        // Nélküle a később csatlakozó tag pozícióbecslése az ugrás előtti utolsó
+        // lejátszásindítástól számolna, és az ugrás helyénél előrébb kezdene
+        room.LastPositionUpdate = DateTime.UtcNow;
 
         await Clients.OthersInGroup(roomCode).SendAsync("Seek", position,
             DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());

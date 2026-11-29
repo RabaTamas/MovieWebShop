@@ -64,7 +64,6 @@ public class ChatControllerTests
     [InlineData("Do I get instant access?")]
     [InlineData("how to watch")]
     [InlineData("can download?")]
-    [InlineData("refund please")]
     [InlineData("contact")]
     public async Task Faq_IsAnsweredImmediately(string question)
         => Assert.Equal("FAQ", Source(await Create().AskQuestion(new ChatRequest { Question = question })));

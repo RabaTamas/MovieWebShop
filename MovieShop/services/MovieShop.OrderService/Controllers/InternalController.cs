@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MovieShop.OrderService.Data;
 using MovieShop.OrderService.DTOs;
+using MovieShop.OrderService.Models;
 using MovieShop.OrderService.Services;
 
 namespace MovieShop.OrderService.Controllers;
@@ -42,15 +43,9 @@ public class InternalController : ControllerBase
             .Select(g => new { AddressId = g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.AddressId, x => x.Count);
 
-        var shipping = await _db.Orders
-            .Where(o => o.ShippingAddressId != null && addressIds.Contains(o.ShippingAddressId.Value))
-            .GroupBy(o => o.ShippingAddressId!.Value)
-            .Select(g => new { AddressId = g.Key, Count = g.Count() })
-            .ToDictionaryAsync(x => x.AddressId, x => x.Count);
-
         return Ok(addressIds
             .Distinct()
-            .Select(id => new AddressUsageDto(id, billing.GetValueOrDefault(id, 0), shipping.GetValueOrDefault(id, 0)))
+            .Select(id => new AddressUsageDto(id, billing.GetValueOrDefault(id, 0)))
             .ToList());
     }
 
@@ -60,7 +55,7 @@ public class InternalController : ControllerBase
     /// személyre szabott ajánló ág felhasznált:
     ///   - kosár a filmek AKTUÁLIS árával,
     ///   - a legutóbbi 5 rendelés,
-    ///   - minden valaha rendelt film (állapottól függetlenül),
+    ///   - a teljesített rendelések filmjei,
     ///   - az ajánlórendszer szöveges kimenete.
     /// </summary>
     [HttpGet("context/{userId}")]
@@ -86,9 +81,12 @@ public class InternalController : ControllerBase
             .Take(5)
             .ToListAsync();
 
+        // Csak a teljesített rendelések filmjei: a modell ne mondja „megvetted"-nek
+        // egy lemondott rendelés filmjét
+        var completed = OrderStatus.Completed.ToString();
         var purchasedMovieIds = await _db.OrderMovies
             .AsNoTracking()
-            .Where(om => om.Order.UserId == userId)
+            .Where(om => om.Order.UserId == userId && om.Order.Status == completed)
             .Select(om => om.MovieId)
             .Distinct()
             .ToListAsync();
@@ -147,8 +145,12 @@ public class InternalController : ControllerBase
     [HttpGet("top-movies")]
     public async Task<IActionResult> GetTopMovies([FromQuery] int count = 5)
     {
+        // Eladásnak csak a teljesített rendelés számít (ugyanaz a szabály, mint az
+        // ajánlórendszerben): a lemondott rendelés filmje nem „népszerű".
+        var completed = OrderStatus.Completed.ToString();
         var sales = await _db.OrderMovies
             .AsNoTracking()
+            .Where(om => om.Order.Status == completed)
             .GroupBy(om => om.MovieId)
             .Select(g => new { MovieId = g.Key, OrderCount = g.Sum(om => om.Quantity) })
             .ToListAsync();

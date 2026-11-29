@@ -60,5 +60,24 @@ public class RecommendationServiceTests : IDisposable
         Assert.DoesNotContain(result.CollaborativeBased, r => r.Id == 1);
     }
 
+    [Fact]
+    public async Task OnlyCompletedOrders_CountAsPurchases()
+    {
+        _db.SeedMovie(1, "The Matrix", 999, categories: "Sci-Fi");
+        _db.SeedMovie(2, "Inception", 1299, categories: "Sci-Fi");
+        _db.SeedMovie(3, "Interstellar", 1299, categories: "Sci-Fi");
+
+        _db.SeedOrder(UserId, OrderStatus.Completed, 1);
+        // Lemondott rendelés: az Inception nem számít megvettnek, ezért ajánlható
+        _db.SeedOrder(UserId, OrderStatus.Cancelled, 2);
+        // Egy másik felhasználó csak lemondott rendelésben vette a Matrixot: nem hasonló vásárló
+        _db.SeedOrder(30, OrderStatus.Cancelled, 1, 3);
+
+        var result = await CreateService().GetRecommendationsAsync(UserId);
+
+        Assert.Contains(result.CategoryBased, r => r.Id == 2);
+        Assert.Empty(result.CollaborativeBased);
+    }
+
     public void Dispose() => _db.Dispose();
 }

@@ -170,6 +170,17 @@ public class SearchAndInternalControllerTests
     }
 
     [Fact]
+    public void Reindex_IsAdminOnly_SearchIsPublic()
+    {
+        var reindex = typeof(SearchController).GetMethod(nameof(SearchController.Reindex))!;
+        var policy = Assert.Single(reindex.GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), false)
+            .Cast<Microsoft.AspNetCore.Authorization.AuthorizeAttribute>());
+        Assert.Equal("RequireAdminRole", policy.Policy);
+
+        Assert.Empty(typeof(SearchController).GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), true));
+    }
+
+    [Fact]
     public async Task Internal_RepublishesMovies_AndReturnsMoviesWithReviews()
     {
         var db = new CatalogDb();
@@ -257,6 +268,20 @@ public class AdminVideoControllerTests
 
         Assert.IsType<NotFoundObjectResult>(await c.DeleteVideo(9));
         Assert.IsType<BadRequestObjectResult>(await c.DeleteVideo(2));
+    }
+
+    [Fact]
+    public async Task Delete_DoesNotTouchOtherMoviesWithSamePrefix()
+    {
+        // Az "1" előtag a 10. és a 100. film fájljaira is illeszkedik
+        _blob.ListFilesAsync("1").Returns(["1.mp4", "1_master.m3u8", "10.mp4", "10_master.m3u8", "100_480p_000.ts", "1_480p_000.ts"]);
+        var c = Create();
+
+        Assert.IsType<OkObjectResult>(await c.DeleteVideo(1));
+
+        await _blob.Received(3).DeleteVideoAsync(Arg.Any<string>());
+        await _blob.DidNotReceive().DeleteVideoAsync(Arg.Is<string>(n => n.StartsWith("10")));
+        Assert.Equal(new List<string> { "1.mp4", "1_master.m3u8", "1_480p_000.ts" }, (await c.ListMovieFiles(1)).Field("files"));
     }
 
     [Fact]

@@ -118,6 +118,10 @@ public class RecommendationsResultDto
 
 // ── Fizetés ──────────────────────────────────────────────────────────────────
 
+/// <summary>
+/// Az <see cref="Amount"/> mezőt a szerver figyelmen kívül hagyja, az összeget a
+/// kosárból számolja. A mező csak a meglévő kliens kompatibilitása miatt maradt.
+/// </summary>
 public class CreatePaymentIntentRequest
 {
     public decimal Amount { get; set; }
@@ -129,4 +133,4 @@ public class VerifyPaymentRequest
 }
 
 /// <summary>A User Service admin cím-képernyőjének válaszformátuma.</summary>
-public record AddressUsageDto(int AddressId, int BillingCount, int ShippingCount);
+public record AddressUsageDto(int AddressId, int BillingCount);

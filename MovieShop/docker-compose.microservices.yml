@@ -17,7 +17,9 @@
 #                            sqlserver       :1434
 #                            elasticsearch   :9201
 #                            rabbitmq        :5672 / :15672
-#                            streaming       :8081
+#
+# A monolit nginx streaming konténere itt nincs: a mikroszervizes változat a
+# videókat mindkét környezetben az Azure Blob Storage-ból, SAS URL-ekkel adja.
 #
 # Indítás:  docker compose -f docker-compose.microservices.yml up -d --build
 # ==============================================================================
@@ -167,8 +169,6 @@ services:
       - TmdbApi__ApiKey=${TMDB_API_KEY}
       - AzureBlob__ConnectionString=${AZURE_BLOB_CONNECTION_STRING}
       - AzureBlob__ContainerName=${AZURE_BLOB_CONTAINER:-movie-videos}
-      - Streaming__BaseUrl=http://localhost:8081
-      - Streaming__SecretKey=${STREAMING_SECRET_KEY:-moviesecretkey123}
       - PublicBaseUrl=${MS_PUBLIC_BASE_URL:-http://localhost:5200}
       - CORS__AllowedOrigins=${MS_CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:3001,http://localhost:5200}
     ports:
@@ -330,28 +330,11 @@ services:
     restart: unless-stopped
 
   # ===========================================================================
-  # Streaming (nginx secure_link) — változatlanul átvéve a monolit stackből
-  # ===========================================================================
-  ms-streaming:
-    build:
-      context: ./nginx-streaming
-      dockerfile: Dockerfile
-    container_name: movieshop-ms-streaming
-    ports:
-      - "8081:8080"
-    volumes:
-      - ./movie-files:/var/www/movies:ro
-    networks:
-      - movieshop-ms-network
-    restart: unless-stopped
-
-  # ===========================================================================
-  # Megfigyelés (Prometheus + Grafana + cAdvisor)
+  # Megfigyelés (Prometheus + Grafana)
   # ===========================================================================
   # Csak a mikroszervíz stackhez tartozik. A service-ek a /metrics végponton
-  # adják ki a válaszidőt, kérésszámot, hibaarányt és a .NET futásidejű mutatóit;
-  # a cAdvisor ezen felül konténerenkénti CPU- és memóriahasználatot mér, az
-  # alkalmazások módosítása nélkül.
+  # adják ki a válaszidőt, kérésszámot, hibaarányt és a .NET futásidejű mutatóit
+  # (köztük a folyamat CPU- és memóriahasználatát).
 
   prometheus:
     image: prom/prometheus:v2.54.1

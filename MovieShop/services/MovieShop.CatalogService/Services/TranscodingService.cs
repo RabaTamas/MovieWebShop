@@ -42,13 +42,14 @@ public class TranscodingService : ITranscodingService
     {
         var tempDir = Path.Combine(Path.GetTempPath(), $"transcode_{movieId}_{Guid.NewGuid()}");
         Directory.CreateDirectory(tempDir);
+        string? originalPath = null;
 
         try
         {
             _logger.LogInformation(
                 "Transzkódolás indul — film: {MovieId}, fájl: {FileName}", movieId, originalFileName);
 
-            var originalPath = await _blobStorage.DownloadToTempAsync(originalFileName);
+            originalPath = await _blobStorage.DownloadToTempAsync(originalFileName);
             var baseFileName = Path.GetFileNameWithoutExtension(originalFileName);
 
             foreach (var resolution in Resolutions)
@@ -125,6 +126,11 @@ public class TranscodingService : ITranscodingService
         {
             if (Directory.Exists(tempDir))
                 Directory.Delete(tempDir, recursive: true);
+
+            // A letöltött eredeti a temp gyökerébe kerül, nem a munkakönyvtárba:
+            // nélküle minden feltöltés után egy akár 500 MB-os fájl maradna a konténerben
+            if (originalPath != null && File.Exists(originalPath))
+                File.Delete(originalPath);
         }
     }
 

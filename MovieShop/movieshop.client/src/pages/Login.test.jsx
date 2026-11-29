@@ -86,6 +86,40 @@ describe("Login oldal", () => {
         expect(localStorage.getItem("jwt")).toBe("jwt.after.2fa");
     });
 
+    it("elveszett telefon esetén helyreállító kóddal is be lehet lépni", async () => {
+        fetchMock
+            .mockResolvedValueOnce(jsonResponse({ requiresTwoFactor: true, twoFactorUserId: "ticket" }))
+            .mockResolvedValueOnce(jsonResponse({ token: "jwt.after.recovery", user: { id: 42 } }));
+        const user = userEvent.setup();
+        renderLogin();
+
+        await submitCredentials(user);
+        await user.click(await screen.findByRole("button", { name: /Use a recovery code/ }));
+
+        const input = screen.getByLabelText("Recovery Code");
+        const verify = screen.getByRole("button", { name: "Verify" });
+        await user.type(input, "abc12");
+        expect(verify).toBeDisabled();
+        await user.type(input, "-def34");
+        expect(verify).toBeEnabled();
+        await user.click(verify);
+
+        expect(await screen.findByText("home page")).toBeInTheDocument();
+        expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ twoFactorUserId: "ticket", code: "abc12-def34" });
+    });
+
+    it("a helyreállító kódról vissza lehet váltani az alkalmazás kódjára", async () => {
+        fetchMock.mockResolvedValue(jsonResponse({ requiresTwoFactor: true, twoFactorUserId: "ticket" }));
+        const user = userEvent.setup();
+        renderLogin();
+
+        await submitCredentials(user);
+        await user.click(await screen.findByRole("button", { name: /Use a recovery code/ }));
+        await user.click(screen.getByRole("button", { name: /Use authenticator app instead/ }));
+
+        expect(screen.getByLabelText("Authentication Code")).toBeInTheDocument();
+    });
+
     it("a 2FA lépésből vissza lehet lépni a jelszavas űrlapra", async () => {
         fetchMock.mockResolvedValue(jsonResponse({ requiresTwoFactor: true, twoFactorUserId: "42" }));
         const user = userEvent.setup();

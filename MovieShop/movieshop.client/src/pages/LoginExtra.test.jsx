@@ -26,6 +26,25 @@ describe("Login: Google-bejelentkezés és hibaágak", () => {
         expect(api.calls[0].body).toEqual(expect.objectContaining({ idToken: "google-id-token" }));
     });
 
+    it("bekapcsolt 2FA mellett a Google-bejelentkezés után is kéri a kódot", async () => {
+        const api = mockApi({
+            "POST /api/Auth/google-login": { requiresTwoFactor: true, twoFactorUserId: "ticket" },
+            "POST /api/Auth/2fa/login": { token: "jwt.after.2fa", user: { id: 1 } },
+        });
+        const user = userEvent.setup();
+        renderLogin();
+
+        await user.click(screen.getByRole("button", { name: "Google sign-in" }));
+        const code = await screen.findByLabelText("Authentication Code");
+        expect(localStorage.getItem("jwt")).toBeNull();
+
+        await user.type(code, "123456");
+        await user.click(screen.getByRole("button", { name: "Verify" }));
+        expect(await screen.findByText("home page")).toBeInTheDocument();
+        expect(localStorage.getItem("jwt")).toBe("jwt.after.2fa");
+        expect(api.find("POST", "/api/Auth/2fa/login")[0].body).toEqual({ twoFactorUserId: "ticket", code: "123456" });
+    });
+
     it("Google-hibák: szerverüzenet, alapértelmezett szöveg, kliensoldali hiba", async () => {
         const routes = { "POST /api/Auth/google-login": { status: 401, body: { message: "Google account not allowed" } } };
         mockApi(routes);

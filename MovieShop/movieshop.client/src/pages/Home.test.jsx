@@ -149,9 +149,9 @@ describe("Home oldal", () => {
         fireEvent.mouseDown(suggestion);
         expect(screen.getByLabelText("Search")).toHaveValue("Matrix Reloaded");
 
-        // Keresési módban a „Rating" rendezés is elérhető
+        // Keresési módban az értékelések száma szerinti rendezés is elérhető
         await user.click(screen.getByRole("button", { name: "Sort" }));
-        await user.click(await screen.findByRole("menuitemcheckbox", { name: /Rating/ }));
+        await user.click(await screen.findByRole("menuitemcheckbox", { name: /Most reviewed/ }));
         await waitFor(() =>
             expect(api.calls.some((c) => c.path === "/api/Search" && c.query.get("sort") === "rating-desc")).toBe(true)
         );

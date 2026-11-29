@@ -5,10 +5,8 @@ import OrderStatusBadge from "./OrderStatusBadge";
 describe("OrderStatusBadge", () => {
     it.each([
         ["Completed", "text-success"],
-        ["Pending", "text-primary"],
         ["Cancelled", "text-destructive"],
-        ["Failed", "text-destructive"],
-        ["Refunded", "text-muted-foreground"],
+        ["Unknown", "text-muted-foreground"],
     ])("a(z) %s állapotot a megfelelő színnel jeleníti meg", (status, colorClass) => {
         render(<OrderStatusBadge status={status} />);
 
@@ -16,9 +14,9 @@ describe("OrderStatusBadge", () => {
     });
 
     it("a számként érkező enumot névre fordítja", () => {
-        render(<OrderStatusBadge status={4} />);
+        render(<OrderStatusBadge status={1} />);
 
-        expect(screen.getByText("Completed")).toHaveClass("text-success");
+        expect(screen.getByText("Cancelled")).toHaveClass("text-destructive");
     });
 
     it("ismeretlen számot változatlanul kiír", () => {

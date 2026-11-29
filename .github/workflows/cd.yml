@@ -33,7 +33,15 @@ env:
 jobs:
   changes:
     name: Megváltozott szolgáltatások
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    # A workflow_run „branches: [main]" szűrője a kiváltó futás FORRÁSÁGÁT nézi: egy
+    # forkból nyitott, „main" nevű ágról érkező Pull Request sikeres CI-ja is átmenne
+    # rajta, és a lenti checkout a PR kódját telepítené ki (a CD a fő repó nevében,
+    # OIDC-vel fut). Ezért csak a saját repóba történt pushból futott CI után indulunk.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.detect.outputs.matrix }}

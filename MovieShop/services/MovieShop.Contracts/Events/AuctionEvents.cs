@@ -1,17 +1,16 @@
 namespace MovieShop.Contracts.Events;
 
 /// <summary>
-/// Az Auction Service publikálja, amikor egy filmre szóló aukció nyertese kifizette
-/// a vételárat. A Catalog Service ugyanúgy jogosultságot ad rá, mint egy rendelésnél
-/// — így a megnyert film azonnal streamelhető, anélkül hogy az Auction Service-nek
-/// bármit tudnia kellene a streamingről.
+/// Az Auction Service publikálja, amikor egy aukció nyertese kifizette a relikvia
+/// vételárát. A megnyert relikvia nem jár filmhez való hozzáféréssel, ezért jelenleg
+/// nincs fogyasztója; későbbi bővítéshez (például a kiszállítás indításához) publikálódik.
 /// </summary>
 public record AuctionPaid
 {
     public required int AuctionId { get; init; }
     public required int WinnerUserId { get; init; }
 
-    /// <summary>Null, ha az aukció önálló gyűjtői tárgyra szólt, nem filmre.</summary>
+    /// <summary>A film, amelyhez a relikvia kapcsolódik; null, ha önálló gyűjtői tárgy.</summary>
     public int? MovieId { get; init; }
 
     public decimal Amount { get; init; }

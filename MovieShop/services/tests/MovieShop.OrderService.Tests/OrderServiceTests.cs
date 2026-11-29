@@ -50,7 +50,7 @@ public class OrderServiceTests : IDisposable
     [Fact]
     public async Task CreateOrder_EmptyCart_ReturnsNull_AndCreatesNoAddress()
     {
-        var order = await CreateService().CreateOrderFromCartAsync(UserId, Request());
+        var order = await CreateService().CreateOrderFromCartAsync(UserId, Request(), paidAmount: 999);
 
         Assert.Null(order);
         await _userService.DidNotReceive().CreateAddressAsync(Arg.Any<AddressDto>());
@@ -63,7 +63,7 @@ public class OrderServiceTests : IDisposable
         _db.SeedMovie(2, "Inception", price: 1299);
         await PutInCartAsync(1, 2);
 
-        var order = await CreateService().CreateOrderFromCartAsync(UserId, Request());
+        var order = await CreateService().CreateOrderFromCartAsync(UserId, Request(), paidAmount: 799 + 1299);
 
         Assert.NotNull(order);
         Assert.Equal(nameof(OrderStatus.Completed), order.Status);
@@ -85,16 +85,77 @@ public class OrderServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task CreateOrder_WithoutPayment_IsPending_AndPublishesNothing()
+    public async Task CreateOrder_PaidAmountDoesNotCoverCart_ReturnsNull_AndCreatesNoAddress()
+    {
+        _db.SeedMovie(1, "The Matrix", price: 999);
+        _db.SeedMovie(2, "Inception", price: 1299);
+        await PutInCartAsync(1, 2);
+
+        // Kisebb összegre nyitott fizetés, vagy a fizetés után kosárba tett újabb film
+        var order = await CreateService().CreateOrderFromCartAsync(UserId, Request(), paidAmount: 999);
+
+        Assert.Null(order);
+        await _userService.DidNotReceive().CreateAddressAsync(Arg.Any<AddressDto>());
+        await using var context = _db.CreateContext();
+        Assert.Equal(0, await context.Orders.CountAsync());
+        Assert.Equal(2, await context.ShoppingCartMovies.CountAsync());
+    }
+
+    [Fact]
+    public async Task CreateOrder_SmallCart_IsChargedTheStripeMinimum()
+    {
+        _db.SeedMovie(1, "Short", price: 50);
+        await PutInCartAsync(1);
+
+        var order = await CreateService().CreateOrderFromCartAsync(UserId, Request(), paidAmount: StripeService.MinimumAmountHuf);
+
+        Assert.NotNull(order);
+        Assert.Equal(50, order.TotalPrice);
+    }
+
+    [Fact]
+    public async Task CreateOrder_PublishFailsAfterCommit_KeepsOrder_AndDoesNotCompensate()
     {
         _db.SeedMovie(1, "The Matrix", price: 999);
         await PutInCartAsync(1);
+        _publish.Publish(Arg.Any<OrderCompleted>(), Arg.Any<CancellationToken>())
+            .Returns<Task>(_ => throw new InvalidOperationException("broker down"));
 
-        var order = await CreateService().CreateOrderFromCartAsync(UserId, Request(paymentIntentId: null));
+        var order = await CreateService().CreateOrderFromCartAsync(UserId, Request(), paidAmount: 999);
 
         Assert.NotNull(order);
-        Assert.Equal(nameof(OrderStatus.Pending), order.Status);
-        await _publish.DidNotReceive().Publish(Arg.Any<OrderCompleted>(), Arg.Any<CancellationToken>());
+        await _userService.DidNotReceive().DeleteAddressAsync(Arg.Any<int>());
+        await using var context = _db.CreateContext();
+        Assert.Equal(1, await context.Orders.CountAsync());
+    }
+
+    [Fact]
+    public async Task IsPaymentIntentUsed_DetectsReuse()
+    {
+        _db.SeedMovie(1, "The Matrix", price: 999);
+        await PutInCartAsync(1);
+        await CreateService().CreateOrderFromCartAsync(UserId, Request("pi_once"), paidAmount: 999);
+
+        Assert.True(await CreateService().IsPaymentIntentUsedAsync("pi_once"));
+        Assert.False(await CreateService().IsPaymentIntentUsedAsync("pi_other"));
+    }
+
+    [Fact]
+    public async Task CreateOrder_SamePaymentTwice_UniqueIndexRejectsSecond_AndCompensates()
+    {
+        // Két egyszerre érkező kérés mindkettő átjuthat az IsPaymentIntentUsed
+        // ellenőrzésén — a második rendelést az egyedi index utasítja el
+        _db.SeedMovie(1, "The Matrix", price: 999);
+        await PutInCartAsync(1);
+        Assert.NotNull(await CreateService().CreateOrderFromCartAsync(UserId, Request("pi_race"), paidAmount: 999));
+
+        await PutInCartAsync(1);
+        var second = await CreateService().CreateOrderFromCartAsync(UserId, Request("pi_race"), paidAmount: 999);
+
+        Assert.Null(second);
+        await _userService.Received(1).DeleteAddressAsync(55);
+        await using var context = _db.CreateContext();
+        Assert.Equal(1, await context.Orders.CountAsync());
     }
 
     [Fact]
@@ -104,7 +165,7 @@ public class OrderServiceTests : IDisposable
         await PutInCartAsync(1);
         _userService.CreateAddressAsync(Arg.Any<AddressDto>()).Returns((AddressDto?)null);
 
-        var order = await CreateService().CreateOrderFromCartAsync(UserId, Request());
+        var order = await CreateService().CreateOrderFromCartAsync(UserId, Request(), paidAmount: 999);
 
         Assert.Null(order);
         await using var context = _db.CreateContext();
@@ -123,7 +184,7 @@ public class OrderServiceTests : IDisposable
         _userService.CreateAddressAsync(Arg.Any<AddressDto>())
             .Returns(new AddressDto { Id = 99, Street = null!, City = "Budapest", Zip = "1111" });
 
-        var order = await CreateService().CreateOrderFromCartAsync(UserId, Request());
+        var order = await CreateService().CreateOrderFromCartAsync(UserId, Request(), paidAmount: 999);
 
         Assert.Null(order);
 
@@ -137,9 +198,10 @@ public class OrderServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task UpdateStatus_PendingToCompleted_PublishesOrderCompleted()
+    public async Task UpdateStatus_CancelledToCompleted_PublishesOrderCompleted()
     {
-        var orderId = _db.SeedOrder(UserId, OrderStatus.Pending, 1, 2);
+        // Az admin visszaállít egy tévesen lemondott rendelést
+        var orderId = _db.SeedOrder(UserId, OrderStatus.Cancelled, 1, 2);
 
         var ok = await CreateService().UpdateOrderStatusAsync(orderId, nameof(OrderStatus.Completed));
 
@@ -150,40 +212,43 @@ public class OrderServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task UpdateStatus_CompletedToRefunded_RevokesOnlyMoviesNotOwnedElsewhere()
+    public async Task UpdateStatus_CompletedToCancelled_RevokesOnlyMoviesNotOwnedElsewhere()
     {
         // Az 1-es filmet a felhasználó egy másik teljesített rendelésben is megvette
         _db.SeedOrder(UserId, OrderStatus.Completed, 1);
         var orderId = _db.SeedOrder(UserId, OrderStatus.Completed, 1, 2);
 
-        var ok = await CreateService().UpdateOrderStatusAsync(orderId, nameof(OrderStatus.Refunded));
+        var ok = await CreateService().UpdateOrderStatusAsync(orderId, nameof(OrderStatus.Cancelled));
 
         Assert.True(ok);
         await _publish.Received(1).Publish(
             Arg.Is<OrderRevoked>(e => e.OrderId == orderId
                                       && e.MovieIds.Count == 1
                                       && e.MovieIds[0] == 2
-                                      && e.Reason == nameof(OrderStatus.Refunded)),
+                                      && e.Reason == nameof(OrderStatus.Cancelled)),
             Arg.Any<CancellationToken>());
     }
 
-    [Fact]
-    public async Task UpdateStatus_UnknownStatus_ReturnsFalse_AndKeepsOrder()
+    [Theory]
+    [InlineData("Shipped")]
+    [InlineData("Pending")]  // megszűnt állapotok: már nem állíthatók be
+    [InlineData("Refunded")]
+    public async Task UpdateStatus_UnknownStatus_ReturnsFalse_AndKeepsOrder(string status)
     {
-        var orderId = _db.SeedOrder(UserId, OrderStatus.Pending, 1);
+        var orderId = _db.SeedOrder(UserId, OrderStatus.Completed, 1);
 
-        var ok = await CreateService().UpdateOrderStatusAsync(orderId, "Shipped");
+        var ok = await CreateService().UpdateOrderStatusAsync(orderId, status);
 
         Assert.False(ok);
         await using var context = _db.CreateContext();
-        Assert.Equal(nameof(OrderStatus.Pending), (await context.Orders.SingleAsync()).Status);
+        Assert.Equal(nameof(OrderStatus.Completed), (await context.Orders.SingleAsync()).Status);
     }
 
     [Fact]
     public async Task PurchasedMovies_CountOnlyCompletedOrders()
     {
         _db.SeedOrder(UserId, OrderStatus.Completed, 1);
-        _db.SeedOrder(UserId, OrderStatus.Pending, 2);
+        _db.SeedOrder(UserId, OrderStatus.Cancelled, 2);
         _db.SeedOrder(UserId + 1, OrderStatus.Completed, 3);
 
         var service = CreateService();

@@ -204,8 +204,11 @@ const WatchMovie = () => {
                 });
 
             } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-                // Native HLS support (Safari)
-                video.src = streamingData.url;
+                // Natív HLS (Safari/iOS): a <video> elem kéréseihez nem adható Authorization
+                // fejléc, ezért a token a query stringben megy; a mesterlista a
+                // minőségenkénti listák címébe is továbbadja
+                const sep = streamingData.url.includes('?') ? '&' : '?';
+                video.src = `${streamingData.url}${sep}access_token=${encodeURIComponent(token)}`;
                 video.addEventListener('loadedmetadata', () => {
                     console.log('HLS loaded via native support (Safari)');
                     video.play().catch(err => console.log('Autoplay prevented:', err));
@@ -251,8 +254,13 @@ const WatchMovie = () => {
             saveProgress();
         };
 
+        // A lap bezárásakor vagy újratöltésekor a React nem csatolja le a komponenst,
+        // így a takarító függvény sem fut le — ezt az esetet a pagehide esemény fedi le
+        const onPageHide = () => saveProgress(true, video);
+
         video.addEventListener('loadedmetadata', onMetadataLoaded);
         video.addEventListener('pause', onPause);
+        window.addEventListener('pagehide', onPageHide);
 
         // 30 másodpercenként automatikus mentés
         saveIntervalRef.current = setInterval(() => {
@@ -266,6 +274,7 @@ const WatchMovie = () => {
             }
             video.removeEventListener('loadedmetadata', onMetadataLoaded);
             video.removeEventListener('pause', onPause);
+            window.removeEventListener('pagehide', onPageHide);
             clearInterval(saveIntervalRef.current);
             saveProgress(true, video); // keepalive=true: navigáláskor is lefut
             video.pause();

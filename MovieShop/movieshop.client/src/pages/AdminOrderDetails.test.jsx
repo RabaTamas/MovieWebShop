@@ -13,7 +13,7 @@ const order = (extra = {}) => ({
     userName: "neo",
     userEmail: "neo@zion.io",
     userId: 1,
-    status: "Pending",
+    status: "Completed",
     billingAddress: { fullName: "Neo Anderson", street: "Fő utca 1", city: "Budapest", state: "Pest", zip: "1111", country: "HU", phone: "+36 1" },
     movies: [
         { movieId: 1, title: "Matrix", priceAtOrder: 2000 },
@@ -45,22 +45,24 @@ describe("AdminOrderDetails oldal", () => {
         expect(screen.getByText("+36 1")).toBeInTheDocument();
         expect(screen.getByText(/^3\s?000 Ft$/)).toBeInTheDocument();
 
-        const update = screen.getByRole("button", { name: "Update" });
-        expect(update).toBeDisabled();
-        await user.selectOptions(screen.getByLabelText("New status"), "Completed");
-        await user.click(update);
-        await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Order status updated successfully!"));
-        expect(api.find("PUT", "/api/admin/orders/12/status")[0].body).toEqual({ status: "Completed" });
+        expect(screen.getByRole("button", { name: "Update" })).toBeDisabled();
 
         confirm.mockReturnValueOnce(false);
         await user.click(screen.getByRole("button", { name: /Cancel Order/ }));
-        expect(api.find("PUT", "/api/admin/orders/12/status")).toHaveLength(1);
+        expect(api.find("PUT", "/api/admin/orders/12/status")).toHaveLength(0);
         await user.click(screen.getByRole("button", { name: /Cancel Order/ }));
         await waitFor(() => expect(screen.queryByRole("button", { name: /Cancel Order/ })).not.toBeInTheDocument());
-        expect(api.find("PUT", "/api/admin/orders/12/status")[1].body).toEqual({ status: "Cancelled" });
+        expect(api.find("PUT", "/api/admin/orders/12/status")[0].body).toEqual({ status: "Cancelled" });
+        expect(toast.success).toHaveBeenCalledWith("Order status updated successfully!");
+
+        // Tévesen lemondott rendelés visszaállítása
+        await user.selectOptions(screen.getByLabelText("New status"), "Completed");
+        await user.click(screen.getByRole("button", { name: "Update" }));
+        await waitFor(() => expect(api.find("PUT", "/api/admin/orders/12/status")).toHaveLength(2));
+        expect(api.find("PUT", "/api/admin/orders/12/status")[1].body).toEqual({ status: "Completed" });
 
         routes["PUT /api/admin/orders/12/status"] = { status: 500 };
-        await user.selectOptions(screen.getByLabelText("New status"), "Refunded");
+        await user.selectOptions(screen.getByLabelText("New status"), "Cancelled");
         await user.click(screen.getByRole("button", { name: "Update" }));
         await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Failed to update order status. Please try again."));
 

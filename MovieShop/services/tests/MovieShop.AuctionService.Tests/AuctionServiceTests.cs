@@ -39,14 +39,15 @@ public class AuctionServiceTests
         AuctionStatus status = AuctionStatus.Active,
         TimeSpan? endsIn = null,
         int? currentBidder = null,
-        int? movieId = null)
+        int? movieId = null,
+        TimeSpan? startsIn = null)
     {
         await using var db = new AuctionsDbContext(_options);
         var auction = new Auction
         {
             AuctionTitle = "Signed poster",
             MovieId = movieId,
-            StartsAt = DateTime.UtcNow.AddHours(-1),
+            StartsAt = DateTime.UtcNow.Add(startsIn ?? TimeSpan.FromHours(-1)),
             EndsAt = DateTime.UtcNow.Add(endsIn ?? TimeSpan.FromHours(1)),
             StartingPrice = startingPrice,
             CurrentPrice = startingPrice,
@@ -122,7 +123,8 @@ public class AuctionServiceTests
     [Fact]
     public async Task PlaceBid_OnPendingAuction_IsRejected()
     {
-        var id = await SeedAuctionAsync(status: AuctionStatus.Pending);
+        // Még el nem kezdődött aukció
+        var id = await SeedAuctionAsync(status: AuctionStatus.Pending, startsIn: TimeSpan.FromHours(1), endsIn: TimeSpan.FromHours(2));
 
         var result = await CreateService().PlaceBidAsync(id, Alice, 20_000m);
 

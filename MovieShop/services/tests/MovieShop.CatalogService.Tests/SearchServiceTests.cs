@@ -70,11 +70,13 @@ public class SqlSearchServiceTests
     }
 
     [Fact]
-    public async Task Autocomplete_UsesTitlePrefix()
+    public async Task Autocomplete_MatchesAnywhereInTitle_TitleStartFirst()
     {
         var service = CreateService();
 
-        Assert.Equal(["Matrix Reloaded"], await service.AutocompleteAsync("Matr"));
+        // A cím elején találó előre kerül, a cím közepén találó is megjelenik, a törölt nem
+        Assert.Equal(["Matrix Reloaded", "The Matrix"], await service.AutocompleteAsync("Matr"));
+        Assert.Equal(["Notebook"], await service.AutocompleteAsync("book"));
         Assert.Empty(await service.AutocompleteAsync("  "));
     }
 
@@ -134,10 +136,11 @@ public class ElasticsearchServiceTests
     }
 
     [Theory]
-    [InlineData("price-desc", "\"price\":{\"order\":\"desc\"}")]
+    [InlineData("price-asc", "\"effectivePrice\":{")]
+    [InlineData("price-desc", "\"effectivePrice\":{")]
     [InlineData("name-asc", "title.keyword")]
     [InlineData("name-desc", "title.keyword")]
-    [InlineData("rating-desc", "averageRating")]
+    [InlineData("rating-desc", "\"reviewCount\":{\"order\":\"desc\"}")]
     [InlineData(null, "_score")]
     public async Task Search_SortsAndFilterOnlyQueries(string? sort, string expectedInBody)
     {
@@ -146,6 +149,13 @@ public class ElasticsearchServiceTests
 
         Assert.Contains(expectedInBody, _requests[0]);
         Assert.Contains("match_all", _requests[1]);
+
+        // Az ár szerinti rendezés a mező nélküli régi indexen se hibázzon
+        if (sort?.StartsWith("price") == true)
+        {
+            Assert.Contains("\"unmapped_type\":\"double\"", _requests[0]);
+            Assert.Contains(sort.EndsWith("asc") ? "\"order\":\"asc\"" : "\"order\":\"desc\"", _requests[0]);
+        }
     }
 
     [Fact]
@@ -163,10 +173,11 @@ public class ElasticsearchServiceTests
     {
         var service = CreateService("""{"result":"created","_id":"1","_index":"movies"}""");
 
-        await service.IndexMovieAsync(new Movie { Id = 1, Title = "M", Categories = [new Category { Name = "Action" }] });
+        await service.IndexMovieAsync(new Movie { Id = 1, Title = "M", Price = 999, DiscountedPrice = 799, Categories = [new Category { Name = "Action" }] });
         await service.IndexMovieAsync(new Movie { Id = 2, IsDeleted = true });
 
         Assert.Contains("\"title\":\"M\"", _requests[0]);
+        Assert.Contains("\"effectivePrice\":799", _requests[0]);
         Assert.Equal(2, _requests.Count);
     }
 

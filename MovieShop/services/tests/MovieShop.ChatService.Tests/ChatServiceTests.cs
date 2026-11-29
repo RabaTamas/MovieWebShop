@@ -56,7 +56,9 @@ public class ChatServiceTests
         new() { Id = 1, Title = "The Matrix", Description = "Hacker", Price = 999, DiscountedPrice = 799, Categories = ["Action"],
                 Reviews = [new CatalogReview { UserName = "neo", Content = "Kiváló" }, new CatalogReview { UserName = "", Content = "Jó" }] },
         new() { Id = 2, Title = "Inception", Description = "Álmok", Price = 1299, Categories = ["Thriller"] },
-        new() { Id = 3, Title = "Notebook", Description = "Romantikus", Price = 600, Categories = ["Drama"] }
+        new() { Id = 3, Title = "Notebook", Description = "Romantikus", Price = 600, Categories = ["Drama"] },
+        new() { Id = 4, Title = "Project Hail Mary", Description = "Űrutazás", Price = 1390, Categories = ["Sci-Fi"],
+                Reviews = [new CatalogReview { UserName = "peterparker", Content = "Rocky is the best mate" }] }
     ];
 
     public ChatServiceTests()
@@ -147,6 +149,31 @@ public class ChatServiceTests
     }
 
     [Fact]
+    public async Task AskAiButtonQuestion_ListingShownTitles_StillGetsPersonalRecommendations()
+    {
+        _services.GetUserContextAsync(7).Returns(new UserOrderContext { PurchasedMovieIds = [1], RecommendationContext = "AJÁNLÁS" });
+
+        await Create().GetContextualAnswer(
+            "I already see these movies recommended on my recommendations page: Inception, Notebook. " +
+            "What other movies would you suggest for me that are different from these?", "s1", "7");
+
+        var prompt = Groq.LastUserPrompt(_groq);
+        Assert.Contains("AJÁNLÁS", prompt);
+        Assert.Contains("MOVIES AVAILABLE IN OUR SHOP", prompt);
+        Assert.DoesNotContain("Movie: Inception", prompt);
+    }
+
+    [Fact]
+    public async Task RecommendQuestionAboutOneMovie_WithoutForMe_StaysOnMovieBranch()
+    {
+        _services.GetUserContextAsync(7).Returns(new UserOrderContext());
+
+        await Create().GetContextualAnswer("Would you recommend Inception?", "s1", "7");
+
+        Assert.Contains("Movie: Inception", Groq.LastUserPrompt(_groq));
+    }
+
+    [Fact]
     public async Task PopularMovies_UseSalesData_OrFallbackText()
     {
         _services.GetTopMoviesAsync(5).Returns([new TopMovie { Title = "The Matrix", OrderCount = 3, Price = 799 }], new List<TopMovie>());
@@ -184,6 +211,132 @@ public class ChatServiceTests
     }
 
     [Fact]
+    public async Task FollowUpQuestion_DoesNotOverrideAnExplicitTitle_OrMatchInsideWords()
+    {
+        _conversations.AddMessage("s1", "assistant", "I recommend the movie \"Inception\".");
+
+        // A kérdés maga megnevezi a filmet: az „it" erre utal, nem a korábbira
+        await Create().GetContextualAnswer("tell me about the matrix, is it good?", "s1");
+        Assert.Contains("Movie: The Matrix", Groq.LastUserPrompt(_groq));
+        Assert.DoesNotContain("Movie: Inception", Groq.LastUserPrompt(_groq));
+
+        // A „with" és a „title" szóban lévő „it" nem hivatkozás
+        await Create().GetContextualAnswer("any film with a long title?", "s1");
+        Assert.DoesNotContain("Inception", Groq.LastUserPrompt(_groq).Split("=== USER QUESTION ===")[^1]);
+    }
+
+    // A manuális tesztben talált hiba: a modell válasza idézőjel nélkül írta a címet,
+    // ezért az „it" nem oldódott fel, és a modell azt mondta, a film nincs a kínálatban.
+    [Fact]
+    public async Task FollowUpQuestion_ResolvesUnquotedTitle_FromUserOrAssistantMessages()
+    {
+        _conversations.AddMessage("s1", "user", "Can I find Project Hail Mary in your webshop?");
+        _conversations.AddMessage("s1", "assistant", "Yes, it is available for 1390 Ft.");
+
+        await Create().GetContextualAnswer("Does it have any reviews?", "s1");
+
+        var prompt = Groq.LastUserPrompt(_groq);
+        Assert.Contains("Movie: Project Hail Mary", prompt);
+        Assert.Contains("Review by peterparker", prompt);
+        Assert.Contains("Does Project Hail Mary have any reviews?", prompt);
+    }
+
+    [Fact]
+    public async Task FollowUpQuestion_UsesTheMostRecentlyMentionedMovie()
+    {
+        _conversations.AddMessage("s1", "assistant", "Inception is about dreams.");
+        _conversations.AddMessage("s1", "assistant", "The Matrix is about hackers.");
+
+        await Create().GetContextualAnswer("how much is it?", "s1");
+
+        Assert.Contains("Movie: The Matrix", Groq.LastUserPrompt(_groq));
+    }
+
+    [Fact]
+    public async Task MisspelledTitle_IsStillRecognized()
+    {
+        await Create().GetContextualAnswer("Does Project Hali Mary have any reviews?", "s1");
+
+        var prompt = Groq.LastUserPrompt(_groq);
+        Assert.Contains("Movie: Project Hail Mary", prompt);
+        Assert.Contains("Review by peterparker", prompt);
+    }
+
+    [Fact]
+    public async Task MisspelledTitle_IsNotReportedAsMissing()
+    {
+        var answer = await Create().GetContextualAnswer("Do you have Project Hali Mary?", "s1");
+
+        Assert.DoesNotContain("we don't have", answer, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Movie: Project Hail Mary", Groq.LastUserPrompt(_groq));
+    }
+
+    [Fact]
+    public async Task ReasoningModel_GetsLargerTokenBudget_AndLowReasoningEffort()
+    {
+        await Create().GetContextualAnswer("hello", "s1");
+
+        var body = JsonNode.Parse(JsonSerializer.Serialize(_groq.ReceivedCalls().Last().GetArguments()[0]))!;
+        Assert.Equal("openai/gpt-oss-20b", body["model"]!.GetValue<string>());
+        Assert.Equal(1024, body["max_tokens"]!.GetValue<int>());
+        Assert.Equal("low", body["reasoning_effort"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task NonReasoningModel_GetsNoReasoningEffort()
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Groq:ChatModel"] = "llama-3.3-70b-versatile" })
+            .Build();
+        var service = new ChatService.Services.ChatService(_services, _conversations, _groq, config,
+            NullLogger<ChatService.Services.ChatService>.Instance);
+
+        await service.GetContextualAnswer("hello", "s1");
+
+        var body = JsonNode.Parse(JsonSerializer.Serialize(_groq.ReceivedCalls().Last().GetArguments()[0]))!;
+        Assert.Equal("llama-3.3-70b-versatile", body["model"]!.GetValue<string>());
+        Assert.Null(body["reasoning_effort"]);
+    }
+
+    // A manuális tesztben talált hiba: a keret elfogyott, és a válasz mondat közben
+    // („…titles like *In") szakadt meg, illetve egyszer teljesen üres volt.
+    // A felhasználó mindig teljes választ kapjon: elfogyott keretnél egyszer újrakérdezünk
+    // kétszeres kerettel, és ha az már befejeződik, a teljes válasz megy vissza.
+    [Fact]
+    public async Task TruncatedAnswer_IsRetriedWithLargerBudget_AndTheCompleteAnswerIsReturned()
+    {
+        _groq.SendAsync(Arg.Any<object>()).Returns(
+            Groq.Answer("It is a sci-fi film. Given your interest in *In", "length"),
+            Groq.Answer("It is a sci-fi film. Given your interest in Inception, you will love it."));
+
+        var answer = await Create().GetContextualAnswer("hello", "s1");
+
+        Assert.Equal("It is a sci-fi film. Given your interest in Inception, you will love it.", answer);
+        var budgets = _groq.ReceivedCalls()
+            .Select(c => JsonNode.Parse(JsonSerializer.Serialize(c.GetArguments()[0]))!["max_tokens"]!.GetValue<int>())
+            .ToList();
+        Assert.Equal([1024, 2048], budgets);
+    }
+
+    [Fact]
+    public async Task TruncatedAnswer_IsCutAtLastCompleteSentence_OnlyIfTheRetryIsAlsoCut_AndEmptyAnswerGetsMessage()
+    {
+        _groq.SendAsync(Arg.Any<object>()).Returns(Groq.Answer("It is a sci-fi film. The only review is positive. Given your interest in *In", "length"));
+        Assert.Equal("It is a sci-fi film. The only review is positive.", await Create().GetContextualAnswer("hello", "s1"));
+        await _groq.Received(2).SendAsync(Arg.Any<object>());
+
+        _groq.SendAsync(Arg.Any<object>()).Returns(Groq.Answer("Given your interest in", "length"));
+        Assert.StartsWith("I couldn't generate", await Create().GetContextualAnswer("hello", "s2"));
+
+        _groq.SendAsync(Arg.Any<object>()).Returns(Groq.Answer("   "));
+        Assert.StartsWith("I couldn't generate", await Create().GetContextualAnswer("hello", "s3"));
+
+        // Teljes (stop) válasznál nincs levágás, akkor sem, ha nem írásjellel végződik
+        _groq.SendAsync(Arg.Any<object>()).Returns(Groq.Answer("Enjoy the movie :)"));
+        Assert.Equal("Enjoy the movie :)", await Create().GetContextualAnswer("hello", "s4"));
+    }
+
+    [Fact]
     public async Task ModelErrors_AreTranslatedToFriendlyMessages()
     {
         _groq.SendAsync(Arg.Any<object>()).Returns<JsonNode>(_ => throw new GroqApiException("{\"error\":{}}"));
@@ -206,6 +359,48 @@ public class ChatServiceTests
     }
 }
 
+public class MovieTitleMatcherTests
+{
+    private static readonly List<CatalogMovie> Catalog =
+    [
+        new() { Id = 1, Title = "Project Hail Mary" },
+        new() { Id = 2, Title = "Notebook" },
+        new() { Id = 3, Title = "Up" },
+        new() { Id = 4, Title = "Spider-Man: No Way Home" },
+        new() { Id = 5, Title = "Schindler's List" },
+        new() { Id = 6, Title = "Alien" },
+        new() { Id = 7, Title = "Aliens" }
+    ];
+
+    [Theory]
+    [InlineData("Tell me about PROJECT HAIL MARY!", 1)]       // kis- és nagybetű, írásjel
+    [InlineData("is project hali mary good?", 1)]             // felcserélt betűk
+    [InlineData("projct hail mary price", 1)]                 // kimaradt betű
+    [InlineData("the notebok is romantic?", 2)]               // egy betű hiányzik
+    [InlineData("spider man no way home tickets", 4)]         // kötőjel és kettőspont nélkül
+    [InlineData("schindlers list", 5)]                        // aposztróf nélkül
+    [InlineData("watch Aliens tonight", 7)]                   // pontos egyezésből a hosszabb nyer
+    [InlineData("watch Alien tonight", 6)]
+    public void Finds_ExactAndMisspelledTitles(string text, int expectedId)
+        => Assert.Equal(expectedId, MovieTitleMatcher.FindIn(text, Catalog)?.Id);
+
+    [Theory]
+    [InlineData("project management basics")]                 // túl nagy eltérés
+    [InlineData("I love the notebooks section")]              // a „notebooks" egy betűvel tér el — ez még találat lenne, ezért kizárva lent
+    [InlineData("")]
+    public void DoesNotMatch_UnrelatedText(string text)
+    {
+        var catalog = text.Contains("notebooks")
+            ? Catalog.Where(m => m.Id != 2).ToList()          // a „Notebook" nélkül semmi nem illeszkedik
+            : Catalog.Where(m => m.Id != 3).ToList();         // az „Up" rövid cím, csak önálló szóként egyezik
+        Assert.Null(MovieTitleMatcher.FindIn(text, catalog));
+    }
+
+    [Fact]
+    public void ShortTitles_AreNotFuzzyMatched()
+        => Assert.Null(MovieTitleMatcher.FindIn("I love the upp button", [new CatalogMovie { Id = 3, Title = "Up" }]));
+}
+
 public class AgentServiceTests
 {
     private readonly IServiceClients _services = Substitute.For<IServiceClients>();
@@ -220,6 +415,7 @@ public class AgentServiceTests
             new CatalogMovie { Id = 2, Title = "Inception", Price = 1299, Categories = ["Thriller"] }
         ]);
         _services.GetUserContextAsync(7).Returns(new UserOrderContext { PurchasedMovieIds = [1] });
+        _services.GetEntitledMovieIdsAsync().Returns([1]);
     }
 
     private AgentService Create() => new(_services, _groq, new ConfigurationBuilder().Build(), NullLogger<AgentService>.Instance);
@@ -269,6 +465,22 @@ public class AgentServiceTests
         Assert.Equal("cart_updated", (await RunTool("remove_movie_from_cart", new { movie_title = "matrix" })).Action!.Type);
         Assert.Equal("/my-movies/1/watch", (await RunTool("watch_movie", new { movie_title = "matrix" })).Action!.Payload["path"]);
         Assert.Equal("/my-movies/1/watch-party", (await RunTool("start_watch_party", new { movie_title = "matrix" })).Action!.Payload["path"]);
+    }
+
+    [Fact]
+    public async Task Watch_UsesCatalogEntitlements_NotOrders()
+    {
+        // A lejátszhatóságról a Catalog jogosultságai döntenek, nem a rendelések listája
+        _services.GetEntitledMovieIdsAsync().Returns([1, 2]);
+        Assert.Equal("/my-movies/2/watch", (await RunTool("watch_movie", new { movie_title = "inception" })).Action!.Payload["path"]);
+
+        // Lemondott rendelés filmje: a rendelésben szerepel, de jogosultság már nincs rá
+        _services.GetEntitledMovieIdsAsync().Returns([]);
+        Assert.Null((await RunTool("watch_movie", new { movie_title = "matrix" })).Action);
+
+        // A Catalog nem elérhető: nem ajánl fel lejátszást
+        _services.GetEntitledMovieIdsAsync().Returns((HashSet<int>?)null);
+        Assert.Null((await RunTool("start_watch_party", new { movie_title = "matrix" })).Action);
     }
 
     [Fact]
@@ -327,6 +539,16 @@ public class AgentServiceTests
 
         _groq.SendAsync(Arg.Any<object>()).Returns(JsonNode.Parse("""{"choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[]}}]}""")!);
         Assert.StartsWith("Done!", (await Create().ProcessAsync("szia", 7, "s1")).Answer);
+    }
+
+    [Fact]
+    public async Task TruncatedAgentAnswer_EndsAtLastCompleteSentence()
+    {
+        _groq.SendAsync(Arg.Any<object>()).Returns(Groq.Answer("Added Inception to your cart. You may also like", "length"));
+        Assert.Equal("Added Inception to your cart.", (await Create().ProcessAsync("add inception", 7, "s1")).Answer);
+
+        _groq.SendAsync(Arg.Any<object>()).Returns(Groq.Answer("Added Inception to your", "length"));
+        Assert.StartsWith("Done!", (await Create().ProcessAsync("add inception", 7, "s1")).Answer);
     }
 
     [Fact]

@@ -217,6 +217,31 @@ public class MovieControllerTests
         Assert.Contains("BANDWIDTH=1000000,RESOLUTION=853x480", result.Content);
         Assert.Contains("/api/Movie/1/hls-quality/1080p", result.Content);
         Assert.DoesNotContain("720p", result.Content);
+        Assert.DoesNotContain("access_token", result.Content);
+    }
+
+    [Fact]
+    public async Task HlsMaster_ForwardsQueryToken_ForNativePlayers()
+    {
+        Owns(1);
+        Movie(1, video: "1_master.m3u8");
+        _blob.VideoExistsAsync("1_720p.m3u8").Returns(true);
+        var c = Create();
+        c.HttpContext.Request.QueryString = new Microsoft.AspNetCore.Http.QueryString("?access_token=h.p.s");
+
+        var result = (ContentResult)await c.GetHlsMasterPlaylist(1);
+
+        Assert.Contains("/api/Movie/1/hls-quality/720p?access_token=h.p.s", result.Content);
+    }
+
+    [Fact]
+    public async Task HlsQuality_UnknownQualityName_Is404()
+    {
+        Owns(1);
+        Movie(1, video: "1_master.m3u8");
+
+        Assert.Equal(404, (await Create().GetHlsQualityPlaylist(1, "../1")).Status());
+        await _blob.DidNotReceive().VideoExistsAsync(Arg.Any<string>());
     }
 
     [Fact]

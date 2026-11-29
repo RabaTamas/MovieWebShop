@@ -35,5 +35,4 @@ public class AdminAddressDto
     /// az admin lista ettől még betölt (graceful degradation).
     /// </summary>
     public int BillingOrdersCount { get; set; }
-    public int ShippingOrdersCount { get; set; }
 }

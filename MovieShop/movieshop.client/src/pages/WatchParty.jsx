@@ -90,6 +90,10 @@ const WatchParty = () => {
             hlsRef.current = hls;
             hls.loadSource(streamingData.url);
             hls.attachMedia(video);
+        } else if (streamingData.isHls && streamingData.url) {
+            // Natív HLS (Safari/iOS): fejléc helyett query stringben megy a token
+            const sep = streamingData.url.includes('?') ? '&' : '?';
+            video.src = `${streamingData.url}${sep}access_token=${encodeURIComponent(token)}`;
         } else if (streamingData.url) {
             video.src = streamingData.url;
         }
@@ -207,7 +211,8 @@ const WatchParty = () => {
             const video = videoRef.current;
             if (!video) return;
             applySync(() => {
-                const delaySec = (Date.now() - serverTimestamp) / 1000;
+                // Szüneteltetett videónál az átvitel ideje alatt nem haladt a lejátszás
+                const delaySec = video.paused ? 0 : (Date.now() - serverTimestamp) / 1000;
                 video.currentTime = position + delaySec;
             });
         });

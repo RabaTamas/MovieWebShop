@@ -122,7 +122,7 @@ describe("Chatbot", () => {
         expect(input()).toHaveValue("Search for ");
 
         await user.click(screen.getByRole("button", { name: /FAQ/ }));
-        expect(screen.getByRole("button", { name: "Can I get a refund?" })).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Do I get instant access?" })).toBeInTheDocument();
     });
 
     it("hangbevitel: felismert szöveget elküld; leállítható", async () => {

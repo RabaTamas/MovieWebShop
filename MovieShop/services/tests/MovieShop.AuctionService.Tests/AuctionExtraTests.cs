@@ -203,18 +203,102 @@ public class AuctionServiceExtraTests : IDisposable
         var unpaidStripe = Seed(AuctionStatus.Ended, bidder: 7, endsInMinutes: -1);
         var paid = Seed(AuctionStatus.Ended, bidder: 7, paid: true, endsInMinutes: -1);
 
-        UseStripe("""{"id":"pi_ok","object":"payment_intent","status":"succeeded"}""");
+        UseStripe(Intent("succeeded", won, 7));
         Assert.True(await Create().ConfirmPaymentAsync(won, 7, "pi_ok"));
         Assert.True(await Create().ConfirmPaymentAsync(paid, 7, "pi_ok"));
         Assert.False(await Create().ConfirmPaymentAsync(won, 8, "pi_ok"));
         Assert.False(await Create().ConfirmPaymentAsync(999, 7, "pi_ok"));
 
-        UseStripe("""{"id":"pi_no","object":"payment_intent","status":"requires_payment_method"}""");
+        UseStripe(Intent("requires_payment_method", unpaidStripe, 7));
         Assert.False(await Create().ConfirmPaymentAsync(unpaidStripe, 7, "pi_no"));
 
         await _publish.Received(1).Publish(Arg.Is<AuctionPaid>(e => e.AuctionId == won && e.MovieId == 3 && e.Amount == 25_000), Arg.Any<CancellationToken>());
         await using var db = Db();
         Assert.True((await db.Auctions.FindAsync(won))!.IsPaid);
+    }
+
+    /// <summary>A Stripe PaymentIntent válasza; alapértelmezésben a 25 000 Ft-os végső árra, forintban.</summary>
+    private static string Intent(string status, int auctionId, int userId, long amount = 2_500_000, string currency = "huf")
+        => $$$"""{"id":"pi_x","object":"payment_intent","status":"{{{status}}}","amount":{{{amount}}},"currency":"{{{currency}}}","metadata":{"auctionId":"{{{auctionId}}}","userId":"{{{userId}}}"}}""";
+
+    [Fact]
+    public async Task ConfirmPayment_RejectsPaymentsThatDoNotBelongToThisAuction()
+    {
+        var won = Seed(AuctionStatus.Ended, bidder: 7, movieId: 3, endsInMinutes: -1);
+        var other = Seed(AuctionStatus.Ended, bidder: 7, endsInMinutes: -1);
+
+        // Egy másik aukció (vagy egy webshopos rendelés) sikeres fizetése
+        UseStripe(Intent("succeeded", other, 7));
+        Assert.False(await Create().ConfirmPaymentAsync(won, 7, "pi_x"));
+
+        // Kisebb összegű fizetés
+        UseStripe(Intent("succeeded", won, 7, amount: 10_000));
+        Assert.False(await Create().ConfirmPaymentAsync(won, 7, "pi_x"));
+
+        // Más pénznem
+        UseStripe(Intent("succeeded", won, 7, currency: "usd"));
+        Assert.False(await Create().ConfirmPaymentAsync(won, 7, "pi_x"));
+
+        // Metaadat nélküli fizetés
+        UseStripe("""{"id":"pi_x","object":"payment_intent","status":"succeeded","amount":2500000,"currency":"huf"}""");
+        Assert.False(await Create().ConfirmPaymentAsync(won, 7, "pi_x"));
+
+        // Nem létező fizetés: a Stripe hibája nem 500-as válasz, hanem elutasítás
+        UseStripe("""{"error":{"type":"invalid_request_error","message":"No such payment_intent"}}""", HttpStatusCode.NotFound);
+        Assert.False(await Create().ConfirmPaymentAsync(won, 7, "pi_x"));
+
+        await _publish.DidNotReceive().Publish(Arg.Any<AuctionPaid>(), Arg.Any<CancellationToken>());
+        await using var db = Db();
+        Assert.False((await db.Auctions.FindAsync(won))!.IsPaid);
+    }
+
+    [Fact]
+    public async Task StatusTransition_ConcurrentConflict_IsIgnored_AndNotifiesOnlyOnce()
+    {
+        Seed(AuctionStatus.Active, bidder: 7, endsInMinutes: -1);
+
+        // Egy párhuzamos kérés már lezárta: a mentés RowVersion-ütközéssel bukik
+        await Create(Db(new StatusConflict())).UpdateAuctionStatusesAsync();
+
+        await _publish.DidNotReceive().Publish(Arg.Any<AuctionEnded>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task PlaceBid_OnAuctionEndedByConcurrentRequest_IsRejected()
+    {
+        // Lejárt, de még Active: a lezáró mentés ütközik (egy másik kérés épp lezárja),
+        // így a licit a saját lejárat-ellenőrzésén akad fenn
+        var id = Seed(AuctionStatus.Active, endsInMinutes: -1);
+
+        var result = await Create(Db(new StatusConflict())).PlaceBidAsync(id, 7, 30_000);
+
+        Assert.False(result.Success);
+        Assert.Equal("This auction has already ended.", result.Error);
+        await using var db = Db();
+        Assert.Empty(db.Bids);
+    }
+
+    [Fact]
+    public async Task PlaceBid_StartsAuctionWhoseStartTimeHasPassed()
+    {
+        // Pending állapotban maradt, mert az indulás óta senki nem kérte le
+        var id = Seed(AuctionStatus.Pending, startsInMinutes: -1);
+
+        var result = await Create().PlaceBidAsync(id, 7, 30_000);
+
+        Assert.True(result.Success);
+    }
+
+    /// <summary>Az állapotváltó mentést ütközéssel utasítja el – mintha egy másik kérés megelőzte volna.</summary>
+    private sealed class StatusConflict : SaveChangesInterceptor
+    {
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData,
+            InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (eventData.Context!.ChangeTracker.Entries<Auction>().Any(e => e.State == EntityState.Modified))
+                throw new DbUpdateConcurrencyException("Egy másik kérés már lezárta az aukciót");
+            return ValueTask.FromResult(result);
+        }
     }
 
     public void Dispose() => StripeConfiguration.StripeClient = _originalStripe;

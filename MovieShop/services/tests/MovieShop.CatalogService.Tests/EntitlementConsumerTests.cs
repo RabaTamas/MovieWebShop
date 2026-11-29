@@ -10,7 +10,7 @@ namespace MovieShop.CatalogService.Tests;
 
 /// <summary>
 /// Az Entitlements projekció dönti el, ki melyik filmet streamelheti. A projekciót
-/// kizárólag az Order és az Auction Service eseményei építik.
+/// kizárólag az Order Service rendelési eseményei építik.
 /// </summary>
 public class EntitlementConsumerTests
 {
@@ -35,9 +35,6 @@ public class EntitlementConsumerTests
 
     private Task ConsumeAsync(OrderRevoked message)
         => new OrderRevokedConsumer(CreateContext(), NullLogger<OrderRevokedConsumer>.Instance).Consume(Context(message));
-
-    private Task ConsumeAsync(AuctionPaid message)
-        => new AuctionPaidConsumer(CreateContext(), NullLogger<AuctionPaidConsumer>.Instance).Consume(Context(message));
 
     private async Task<List<Entitlement>> EntitlementsAsync()
     {
@@ -84,12 +81,11 @@ public class EntitlementConsumerTests
     public async Task OrderRevoked_RemovesOnlyListedOrderEntitlements()
     {
         await ConsumeAsync(new OrderCompleted { OrderId = 100, UserId = UserId, MovieIds = [1, 2] });
-        await ConsumeAsync(new AuctionPaid { AuctionId = 7, WinnerUserId = UserId, MovieId = 3 });
 
-        await ConsumeAsync(new OrderRevoked { OrderId = 100, UserId = UserId, MovieIds = [2, 3], Reason = "Refunded" });
+        await ConsumeAsync(new OrderRevoked { OrderId = 100, UserId = UserId, MovieIds = [2], Reason = "Cancelled" });
 
-        // Az 1-es nincs a listában, a 3-as aukcióból származik: mindkettő megmarad
-        Assert.Equal([1, 3], (await EntitlementsAsync()).Select(e => e.MovieId));
+        // Az 1-es nincs a listában, ezért megmarad
+        Assert.Equal([1], (await EntitlementsAsync()).Select(e => e.MovieId));
     }
 
     [Fact]
@@ -102,36 +98,5 @@ public class EntitlementConsumerTests
 
         var remaining = Assert.Single(await EntitlementsAsync());
         Assert.Equal(UserId + 1, remaining.UserId);
-    }
-
-    [Fact]
-    public async Task AuctionPaid_ForMovie_GrantsEntitlementOnce()
-    {
-        var message = new AuctionPaid { AuctionId = 7, WinnerUserId = UserId, MovieId = 3, Amount = 15000 };
-
-        await ConsumeAsync(message);
-        await ConsumeAsync(message);
-
-        var entitlement = Assert.Single(await EntitlementsAsync());
-        Assert.Equal("Auction", entitlement.Source);
-        Assert.Equal(7, entitlement.SourceId);
-    }
-
-    [Fact]
-    public async Task AuctionPaid_ForCollectible_GrantsNothing()
-    {
-        await ConsumeAsync(new AuctionPaid { AuctionId = 7, WinnerUserId = UserId, MovieId = null });
-
-        Assert.Empty(await EntitlementsAsync());
-    }
-
-    [Fact]
-    public async Task AuctionPaid_ForAlreadyPurchasedMovie_KeepsOriginalEntitlement()
-    {
-        await ConsumeAsync(new OrderCompleted { OrderId = 100, UserId = UserId, MovieIds = [3] });
-        await ConsumeAsync(new AuctionPaid { AuctionId = 7, WinnerUserId = UserId, MovieId = 3 });
-
-        var entitlement = Assert.Single(await EntitlementsAsync());
-        Assert.Equal("Order", entitlement.Source);
     }
 }

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { ADMIN, bearer, deleteUser, eventually, login, registerUser } from "../helpers.js";
+import { ADMIN, bearer, deleteUser, eventually, login, placePaidOrder, registerUser } from "../helpers.js";
 
 /**
  * A szolgáltatások közötti aszinkron, eseményvezérelt adatreplikáció végpontok közötti
@@ -63,15 +63,11 @@ test.describe("Eseményvezérelt replikáció", () => {
         try {
             expect((await request.post("/api/ShoppingCart/add", { headers: auth, data: { movieId, quantity: 1 } })).ok()).toBe(true);
 
-            // Fizetés nélküli rendelés: Pending állapotban jön létre, jogosultság még nincs
-            const orderRes = await request.post("/api/Order", {
-                headers: auth,
-                data: { billingAddress: { street: "E2E utca 1.", city: "Budapest", zip: "1111" }, movies: [], totalPrice: 0 },
-            });
-            expect(orderRes.status()).toBe(200);
-            const order = await orderRes.json();
-            expect(order.status).toBe("Pending");
             expect(await purchased()).not.toContain(movieId);
+
+            // Teszt módú Stripe-fizetés: a rendelés azonnal Completed állapotban jön létre
+            const order = await placePaidOrder(request, buyer.token, { street: "E2E utca 1.", city: "Budapest", zip: "1111" });
+            expect(order.status).toBe("Completed");
 
             // A rendelés a kosarat kiürítette, a számlázási cím a User Service-ben is megjelent
             const cart = await (await request.get("/api/ShoppingCart", { headers: auth })).json();
@@ -80,13 +76,13 @@ test.describe("Eseményvezérelt replikáció", () => {
             expect(addresses.map((a) => a.street)).toContain("E2E utca 1.");
 
             // Order → OrderCompleted → RabbitMQ → Catalog (Entitlements)
-            await request.put(`/api/admin/Orders/${order.id}/status`, { headers: bearer(adminToken), data: { status: "Completed" } });
             await eventually(async () => (await purchased()).includes(movieId), {
                 message: "az OrderCompleted után a film nem lett streamelhető",
             });
 
-            // Order → OrderRevoked → RabbitMQ → Catalog
-            await request.put(`/api/admin/Orders/${order.id}/status`, { headers: bearer(adminToken), data: { status: "Refunded" } });
+            // Lemondás: Order → OrderRevoked → RabbitMQ → Catalog
+            const cancel = await request.put(`/api/admin/Orders/${order.id}/status`, { headers: bearer(adminToken), data: { status: "Cancelled" } });
+            expect(cancel.ok()).toBe(true);
             await eventually(async () => !(await purchased()).includes(movieId), {
                 message: "az OrderRevoked után a hozzáférés megmaradt",
             });
@@ -100,13 +96,8 @@ test.describe("Eseményvezérelt replikáció", () => {
         const auth = bearer(user.token);
         const movieId = (await (await request.get("/api/Movie")).json())[0].id;
 
-        await request.post("/api/ShoppingCart/add", { headers: auth, data: { movieId, quantity: 1 } });
-        const order = await (
-            await request.post("/api/Order", {
-                headers: auth,
-                data: { billingAddress: { street: "Törlés utca 2.", city: "Budapest", zip: "1111" }, movies: [], totalPrice: 0 },
-            })
-        ).json();
+        expect((await request.post("/api/ShoppingCart/add", { headers: auth, data: { movieId, quantity: 1 } })).ok()).toBe(true);
+        const order = await placePaidOrder(request, user.token, { street: "Törlés utca 2.", city: "Budapest", zip: "1111" });
 
         const orderIds = async () =>
             (await (await request.get("/api/admin/Orders", { headers: bearer(adminToken) })).json()).map((o) => o.id);

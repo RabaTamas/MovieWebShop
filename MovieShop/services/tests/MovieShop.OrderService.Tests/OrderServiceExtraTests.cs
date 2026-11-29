@@ -20,13 +20,13 @@ public class OrderServiceExtraTests : IDisposable
     public async Task AdminQueries_AndStatusFilter()
     {
         var a = _db.SeedOrder(7, OrderStatus.Completed, 1);
-        _db.SeedOrder(8, OrderStatus.Pending, 2);
+        _db.SeedOrder(8, OrderStatus.Cancelled, 2);
         var service = Create();
 
         Assert.Equal(2, (await service.GetAllOrdersAsync()).Count);
         Assert.Equal(a, (await service.GetOrderByIdAdminAsync(a))!.Id);
         Assert.Null(await service.GetOrderByIdAdminAsync(999));
-        Assert.Single(await service.GetOrdersByStatusAsync("Pending"));
+        Assert.Single(await service.GetOrdersByStatusAsync("Cancelled"));
         Assert.Empty(await service.GetOrdersByStatusAsync("Shipped"));
         Assert.Null(await service.GetOrderByIdAsync(a, 8));
         Assert.Empty(await service.GetOrdersByUserIdAsync(99));
@@ -37,17 +37,47 @@ public class OrderServiceExtraTests : IDisposable
     {
         _db.SeedMovie(1, "The Matrix", 999);
         _db.SeedOrder(7, OrderStatus.Completed, 1, 2);
-        _db.SeedOrder(8, OrderStatus.Pending, 1);
+        _db.SeedOrder(9, OrderStatus.Completed, 1);
+        _db.SeedOrder(8, OrderStatus.Cancelled, 1);
 
         var stats = await Create().GetOrderStatisticsAsync();
 
-        Assert.Equal(2, stats.TotalOrders);
-        Assert.Equal(2, stats.OrdersToday);
-        Assert.Equal(1, stats.OrdersByStatus["Completed"]);
-        Assert.Equal(1, stats.OrdersByStatus["Pending"]);
+        Assert.Equal(3, stats.TotalOrders);
+        Assert.Equal(3, stats.OrdersToday);
+        Assert.Equal(2, stats.OrdersByStatus["Completed"]);
+        Assert.Equal(1, stats.OrdersByStatus["Cancelled"]);
         Assert.Equal("The Matrix", stats.TopSellingMovies[0].Title);
         Assert.Equal(2, stats.TopSellingMovies[0].Quantity);
         Assert.Contains(stats.TopSellingMovies, m => m.Title == "Unknown movie");
+    }
+
+    // Lemondott rendelés összege nem bevétel, és filmjei sem számítanak eladásnak;
+    // a rendelésszám és az állapot szerinti bontás viszont továbbra is minden
+    // rendelést mutat.
+    [Fact]
+    public async Task Statistics_RevenueAndTopSellers_CountOnlyCompletedOrders()
+    {
+        _db.SeedMovie(1, "The Matrix", 1000);
+        _db.SeedMovie(2, "Inception", 1000);
+        _db.SeedOrder(7, OrderStatus.Completed, 1);
+        _db.SeedOrder(8, OrderStatus.Cancelled, 2);
+        _db.SeedOrder(9, OrderStatus.Cancelled, 2);
+        using (var context = _db.CreateContext())
+        {
+            foreach (var order in context.Orders) order.TotalPrice = 1000;
+            context.SaveChanges();
+        }
+
+        var stats = await Create().GetOrderStatisticsAsync();
+
+        Assert.Equal(3, stats.TotalOrders);
+        Assert.Equal(3, stats.OrdersToday);
+        Assert.Equal(1000, stats.TotalRevenue);
+        Assert.Equal(1000, stats.RevenueToday);
+        Assert.Equal(2, stats.OrdersByStatus["Cancelled"]);
+        var top = Assert.Single(stats.TopSellingMovies);
+        Assert.Equal("The Matrix", top.Title);
+        Assert.Equal(1000, top.Revenue);
     }
 
     [Fact]
@@ -131,7 +161,20 @@ public class RecommendationContextTests : IDisposable
         Assert.Contains("=== PERSONALIZED RECOMMENDATIONS ===", text);
         Assert.Contains("John Wick (Action) - 1200 Ft", text);
         Assert.Contains("Customers with similar taste also bought:", text);
-        Assert.Contains("Interstellar", text);
+        Assert.Contains("Interstellar (Drama) - 1300 Ft | Customers with similar taste also bought this", text);
+    }
+
+    [Fact]
+    public async Task CategoryReason_NamesOnlyTheMatchingCategories()
+    {
+        _db.SeedMovie(1, "The Matrix", 999, categories: "Action;Sci-Fi");
+        _db.SeedMovie(2, "Inception", 999, categories: "Thriller");
+        _db.SeedMovie(3, "Blade Runner", 999, categories: "Sci-Fi;Drama");
+        _db.SeedOrder(7, OrderStatus.Completed, 1, 2);
+
+        var rec = Assert.Single((await new RecommendationService(_db.CreateContext()).GetRecommendationsAsync(7)).CategoryBased);
+
+        Assert.Equal("Because you enjoy Sci-Fi", rec.Reason);
     }
 
     [Fact]

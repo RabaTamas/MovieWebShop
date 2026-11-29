@@ -11,7 +11,8 @@ public interface IOrderService
 {
     Task<List<OrderDto>> GetOrdersByUserIdAsync(int userId);
     Task<OrderDto?> GetOrderByIdAsync(int orderId, int userId);
-    Task<OrderDto?> CreateOrderFromCartAsync(int userId, OrderRequestDto dto);
+    Task<OrderDto?> CreateOrderFromCartAsync(int userId, OrderRequestDto dto, decimal paidAmount);
+    Task<bool> IsPaymentIntentUsedAsync(string paymentIntentId);
     Task<List<OrderDto>> GetAllOrdersAsync();
     Task<OrderDto?> GetOrderByIdAdminAsync(int orderId);
     Task<bool> UpdateOrderStatusAsync(int orderId, string status);
@@ -65,18 +66,32 @@ public class OrderService : IOrderService
     ///   1. üres kosárnál nincs rendelés,
     ///   2. a számlázási cím új címként a felhasználóhoz kerül,
     ///   3. rendelés + tételek + kosárürítés egy tranzakcióban,
-    ///   4. teljesített fizetésnél Completed állapot.
+    ///   4. a rendelés az igazolt fizetés miatt azonnal Completed állapotú.
     ///
     /// A 2. lépés a User Service-ben történik, így nem lehet ugyanannak a tranzakciónak
     /// a része. Ha a rendelés mentése meghiúsul, a már létrehozott címet egy
     /// kompenzáló hívás törli — ez a saga minta legegyszerűbb formája, és ugyanazt a
     /// végeredményt adja, mint a monolit tranzakciójának visszagörgetése.
+    ///
+    /// A <paramref name="paidAmount"/> a Stripe-nál ténylegesen kifizetett összeg.
+    /// A rendelés csak akkor jön létre, ha pontosan fedezi az éppen megrendelt
+    /// kosarat — így sem egy kisebb összegre nyitott fizetés, sem a fizetés
+    /// után a kosárba tett újabb film nem kerülhet a rendelésbe.
     /// </summary>
-    public async Task<OrderDto?> CreateOrderFromCartAsync(int userId, OrderRequestDto dto)
+    public async Task<OrderDto?> CreateOrderFromCartAsync(int userId, OrderRequestDto dto, decimal paidAmount)
     {
         var cartDto = await _cartService.GetCartByUserIdAsync(userId);
         if (cartDto.Items.Count == 0)
             return null;
+
+        var cartTotal = cartDto.Items.Sum(i => i.PriceAtOrder);
+        if (paidAmount != StripeService.ChargeAmount(cartTotal))
+        {
+            _logger.LogWarning(
+                "A kifizetett összeg ({Paid}) nem egyezik a kosár összegével ({Expected}), felhasználó: {UserId}",
+                paidAmount, StripeService.ChargeAmount(cartTotal), userId);
+            return null;
+        }
 
         var billingAddress = await _userService.CreateAddressAsync(dto.BillingAddress);
         if (billingAddress == null)
@@ -88,40 +103,40 @@ public class OrderService : IOrderService
         // blokkot ismétli meg, nem a tranzakció közepén folytatja.
         var strategy = _context.Database.CreateExecutionStrategy();
 
-        return await strategy.ExecuteAsync(async () =>
+        Order order;
+        try
         {
-            await using var transaction = await _context.Database.BeginTransactionAsync();
-
-            try
+            order = await strategy.ExecuteAsync(async () =>
             {
-                var order = new Order
+                // Commit nélkül a tranzakció a blokk végén automatikusan visszagörgetődik
+                await using var transaction = await _context.Database.BeginTransactionAsync();
+
+                var newOrder = new Order
                 {
                     UserId = userId,
                     OrderDate = DateTime.UtcNow,
-                    TotalPrice = cartDto.Items.Sum(i => i.PriceAtOrder),
+                    TotalPrice = cartTotal,
 
                     BillingAddressId = billingAddress.Id,
                     BillingStreet = billingAddress.Street,
                     BillingCity = billingAddress.City,
                     BillingZip = billingAddress.Zip,
 
-                    ShippingAddressId = null, // digitális termék, nincs szállítás
                     PaymentIntentId = dto.PaymentIntentId,
 
-                    // A fizetést a controller már ellenőrizte a Stripe-nál
-                    Status = string.IsNullOrEmpty(dto.PaymentIntentId)
-                        ? OrderStatus.Pending.ToString()
-                        : OrderStatus.Completed.ToString()
+                    // A fizetést (állapot, tulajdonos, összeg) a controller és a fenti
+                    // összegellenőrzés már igazolta
+                    Status = OrderStatus.Completed.ToString()
                 };
 
-                _context.Orders.Add(order);
+                _context.Orders.Add(newOrder);
                 await _context.SaveChangesAsync();
 
                 foreach (var item in cartDto.Items)
                 {
                     _context.OrderMovies.Add(new OrderMovie
                     {
-                        OrderId = order.Id,
+                        OrderId = newOrder.Id,
                         MovieId = item.MovieId,
                         Quantity = 1, // digitális licenc, mindig 1
                         PriceAtOrder = item.PriceAtOrder
@@ -132,24 +147,36 @@ public class OrderService : IOrderService
                 await _cartService.ClearCartAsync(userId);
 
                 await transaction.CommitAsync();
+                return newOrder;
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error creating order for user {UserId}", userId);
 
-                // A commit UTÁN publikálunk, hogy meg nem történt rendelésről ne menjen esemény
-                if (order.Status == OrderStatus.Completed.ToString())
-                    await PublishOrderCompletedAsync(order, cartDto.Items.Select(i => i.MovieId).ToList());
+            // Kompenzáció: a User Service-ben már létrehozott cím eltávolítása.
+            // Csak a commit előtti hibára fut le — a már véglegesített rendelés címét
+            // egy későbbi (pl. üzenetküldési) hiba nem törölheti.
+            await _userService.DeleteAddressAsync(billingAddress.Id);
+            return null;
+        }
 
-                return await GetOrderByIdAsync(order.Id, userId);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error creating order for user {UserId}", userId);
-                await transaction.RollbackAsync();
+        // A commit UTÁN publikálunk, hogy meg nem történt rendelésről ne menjen esemény.
+        // Ha a publikálás elbukik, a rendelés érvényes marad; a hibát naplózzuk.
+        try
+        {
+            await PublishOrderCompletedAsync(order, cartDto.Items.Select(i => i.MovieId).ToList());
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "OrderCompleted could not be published for order {OrderId}", order.Id);
+        }
 
-                // Kompenzáció: a User Service-ben már létrehozott cím eltávolítása
-                await _userService.DeleteAddressAsync(billingAddress.Id);
-                return null;
-            }
-        });
+        return await GetOrderByIdAsync(order.Id, userId);
     }
+
+    public Task<bool> IsPaymentIntentUsedAsync(string paymentIntentId)
+        => _context.Orders.AnyAsync(o => o.PaymentIntentId == paymentIntentId);
 
     /// <summary>
     /// Állapotváltás. A monolitban a streaming-hozzáférés élő lekérdezés volt a
@@ -214,12 +241,18 @@ public class OrderService : IOrderService
         var today = DateTime.UtcNow.Date;
         var tomorrow = today.AddDays(1);
 
+        // Bevételnek és eladásnak csak a teljesített rendelés számít: a lemondott
+        // rendelés összege nem számít befolyt bevételnek.
+        // A rendelésszám és az állapot szerinti bontás továbbra is minden rendelést mutat.
+        var completed = OrderStatus.Completed.ToString();
+        var completedOrders = _context.Orders.Where(o => o.Status == completed);
+
         var stats = new OrderStatisticsDto
         {
             TotalOrders = await _context.Orders.CountAsync(),
-            TotalRevenue = await _context.Orders.SumAsync(o => (int?)o.TotalPrice) ?? 0,
+            TotalRevenue = await completedOrders.SumAsync(o => (int?)o.TotalPrice) ?? 0,
             OrdersToday = await _context.Orders.CountAsync(o => o.OrderDate >= today && o.OrderDate < tomorrow),
-            RevenueToday = await _context.Orders
+            RevenueToday = await completedOrders
                 .Where(o => o.OrderDate >= today && o.OrderDate < tomorrow)
                 .SumAsync(o => (int?)o.TotalPrice) ?? 0
         };
@@ -233,6 +266,7 @@ public class OrderService : IOrderService
             stats.OrdersByStatus[group.Status] = group.Count;
 
         stats.TopSellingMovies = await _context.OrderMovies
+            .Where(om => om.Order.Status == completed)
             .GroupBy(om => om.MovieId)
             .Select(g => new TopSellingMovieDto
             {

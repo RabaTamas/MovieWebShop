@@ -37,7 +37,7 @@ const SORT_OPTIONS = [
     { value: "name-desc", label: "Name (Z-A)" },
     { value: "price-asc", label: "Price (Low → High)" },
     { value: "price-desc", label: "Price (High → Low)" },
-    { value: "rating-desc", label: "Rating (Best first)", searchOnly: true },
+    { value: "rating-desc", label: "Most reviewed", searchOnly: true },
 ];
 
 const DENSITIES = [

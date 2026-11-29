@@ -74,7 +74,7 @@ const Chatbot = () => {
     const faqButtons = [
         "What payment methods do you accept?",
         "How do I watch my movies?",
-        "Can I get a refund?",
+        "Do I get instant access?",
         "How do I contact you?"
     ];
 

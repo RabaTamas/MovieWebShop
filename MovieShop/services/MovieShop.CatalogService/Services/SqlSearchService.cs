@@ -114,13 +114,17 @@ public class SqlSearchService : IElasticsearchService
         if (string.IsNullOrWhiteSpace(prefix))
             return [];
 
-        var start = prefix.Trim();
+        var term = prefix.Trim();
 
+        // A cím bármely részére illeszkedik (a „pott” a Harry Pottert is felajánlja),
+        // ahogy az Elasticsearch-ág is szavanként keres; a cím elején találók kerülnek előre
         return await _context.Movies
             .AsNoTracking()
-            .Where(m => !m.IsDeleted && m.Title.StartsWith(start))
+            .Where(m => !m.IsDeleted && m.Title.Contains(term))
             .Select(m => m.Title)
             .Distinct()
+            .OrderByDescending(t => t.StartsWith(term))
+            .ThenBy(t => t)
             .Take(6)
             .ToListAsync();
     }

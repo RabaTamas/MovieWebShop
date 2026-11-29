@@ -145,25 +145,110 @@ public class AuthServiceTests : IDisposable
         var first = await _auth.LoginAsync(new UserLoginDto { Email = "neo@zion.io", Password = Password });
         Assert.True(first.RequiresTwoFactor);
         Assert.True(string.IsNullOrEmpty(first.Token));
-        Assert.Equal(userId.ToString(), first.TwoFactorUserId);
+
+        // A második lépéshez aláírt, rövid életű belépőjegy jár, nem a puszta azonosító,
+        // és a jegy saját célközönsége miatt hozzáférési tokenként nem használható
+        Assert.NotEqual(userId.ToString(), first.TwoFactorUserId);
+        Assert.Equal(["MovieShop.TwoFactorLogin"], Decode(first.TwoFactorUserId!).Audiences);
 
         // 4. A második lépés a TOTP-kóddal adja ki a tokent
         var second = await _auth.TwoFactorLoginAsync(first.TwoFactorUserId!, Totp.Compute(setup.SharedKey));
         Assert.False(string.IsNullOrEmpty(second.Token));
+        Assert.Contains("MovieShopClient", Decode(second.Token).Audiences);
     }
+
+    private async Task<(int UserId, string SharedKey, List<string> RecoveryCodes)> RegisterWithTwoFactorAsync()
+    {
+        var userId = (await RegisterAsync()).User.Id;
+        var setup = await _auth.GetTwoFactorSetupAsync(userId);
+        var codes = (await _auth.EnableTwoFactorAsync(userId, Totp.Compute(setup.SharedKey))).ToList();
+        return (userId, setup.SharedKey, codes);
+    }
+
+    private async Task<string> PasswordStepAsync()
+        => (await _auth.LoginAsync(new UserLoginDto { Email = "neo@zion.io", Password = Password })).TwoFactorUserId!;
 
     [Fact]
     public async Task TwoFactor_WrongCode_IsRejected()
     {
-        var userId = (await RegisterAsync()).User.Id;
-        var setup = await _auth.GetTwoFactorSetupAsync(userId);
-        await _auth.EnableTwoFactorAsync(userId, Totp.Compute(setup.SharedKey));
+        var (_, key, _) = await RegisterWithTwoFactorAsync();
+        var ticket = await PasswordStepAsync();
 
-        var wrong = Totp.Compute(setup.SharedKey, DateTimeOffset.UtcNow.AddHours(-1));
+        var wrong = Totp.Compute(key, DateTimeOffset.UtcNow.AddHours(-1));
+
+        var ex = await Assert.ThrowsAsync<ApplicationException>(() => _auth.TwoFactorLoginAsync(ticket, wrong));
+        Assert.Equal("Invalid authentication code", ex.Message);
+    }
+
+    [Fact]
+    public async Task TwoFactor_CannotSkipPasswordStep_WithUserIdOrForgedTicket()
+    {
+        var (userId, key, _) = await RegisterWithTwoFactorAsync();
+
+        // Korábban a felhasználó azonosítója elég volt a második lépéshez — a jelszó kihagyható volt
+        var ex = await Assert.ThrowsAsync<ApplicationException>(() =>
+            _auth.TwoFactorLoginAsync(userId.ToString(), Totp.Compute(key)));
+        Assert.Contains("expired", ex.Message);
+
+        // Egy rendes hozzáférési token sem használható belépőjegyként (más a célközönsége)
+        var accessToken = (await _auth.RegisterAsync(new UserRegisterDto { Name = "trinity", Email = "trinity@zion.io", Password = Password })).Token;
+        await Assert.ThrowsAsync<ApplicationException>(() => _auth.TwoFactorLoginAsync(accessToken, Totp.Compute(key)));
+
+        // A belépőjegy aláírása nem hamisítható
+        var ticket = await PasswordStepAsync();
+        var tampered = ticket[..^4] + (ticket[^4..] == "AAAA" ? "BBBB" : "AAAA");
+        await Assert.ThrowsAsync<ApplicationException>(() => _auth.TwoFactorLoginAsync(tampered, Totp.Compute(key)));
+    }
+
+    [Fact]
+    public async Task TwoFactor_RecoveryCode_WorksOnce()
+    {
+        var (_, _, codes) = await RegisterWithTwoFactorAsync();
+
+        var result = await _auth.TwoFactorLoginAsync(await PasswordStepAsync(), codes[0]);
+        Assert.False(string.IsNullOrEmpty(result.Token));
+
+        await Assert.ThrowsAsync<ApplicationException>(async () =>
+            await _auth.TwoFactorLoginAsync(await PasswordStepAsync(), codes[0]));
+    }
+
+    [Fact]
+    public async Task TwoFactor_RepeatedWrongCodes_LockTheAccount()
+    {
+        var (_, key, _) = await RegisterWithTwoFactorAsync();
+        var ticket = await PasswordStepAsync();
+
+        for (var i = 0; i < 5; i++)
+            await Assert.ThrowsAsync<ApplicationException>(() => _auth.TwoFactorLoginAsync(ticket, "000000"));
+
+        // Zárolás után a helyes kód sem enged be
+        var ex = await Assert.ThrowsAsync<ApplicationException>(() => _auth.TwoFactorLoginAsync(ticket, Totp.Compute(key)));
+        Assert.StartsWith("Too many failed attempts", ex.Message);
+    }
+
+    [Fact]
+    public async Task Login_RepeatedWrongPasswords_LockTheAccount()
+    {
+        await RegisterAsync();
+
+        for (var i = 0; i < 5; i++)
+            await Assert.ThrowsAsync<ApplicationException>(() =>
+                _auth.LoginAsync(new UserLoginDto { Email = "neo@zion.io", Password = "Wrong123!" }));
 
         var ex = await Assert.ThrowsAsync<ApplicationException>(() =>
-            _auth.TwoFactorLoginAsync(userId.ToString(), wrong));
-        Assert.Equal("Invalid authentication code", ex.Message);
+            _auth.LoginAsync(new UserLoginDto { Email = "neo@zion.io", Password = Password }));
+        Assert.StartsWith("Too many failed attempts", ex.Message);
+    }
+
+    [Fact]
+    public async Task TwoFactor_SetupWhileEnabled_IsRejected()
+    {
+        var (userId, key, _) = await RegisterWithTwoFactorAsync();
+
+        await Assert.ThrowsAsync<ApplicationException>(() => _auth.GetTwoFactorSetupAsync(userId));
+
+        // A meglévő kulcs érvényes maradt
+        Assert.False(string.IsNullOrEmpty((await _auth.TwoFactorLoginAsync(await PasswordStepAsync(), Totp.Compute(key))).Token));
     }
 
     [Fact]

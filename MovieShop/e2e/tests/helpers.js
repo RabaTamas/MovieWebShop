@@ -35,6 +35,35 @@ export async function registerUser(api, prefix) {
     return { email, token: body.token, id: body.user.id };
 }
 
+/**
+ * Valódi, teszt módú Stripe-fizetéssel lead egy rendelést a felhasználó kosarából.
+ * A rendszer csak ellenőrzött (succeeded) fizetésből hoz létre rendelést, ezért a teszt
+ * ugyanazt az utat járja be, mint a frontend: PaymentIntent a backendtől, megerősítés
+ * közvetlenül a Stripe-nál a nyilvános kulccsal és a pm_card_visa tesztkártyával,
+ * végül rendelés a PaymentIntent azonosítójával. Titkos kulcs nem kell hozzá.
+ */
+export async function placePaidOrder(api, token, billingAddress) {
+    const intentRes = await api.post("/api/Payment/create-payment-intent", { headers: bearer(token), data: {} });
+    expect(intentRes.ok(), "PaymentIntent létrehozása").toBe(true);
+    const { clientSecret, publishableKey } = await intentRes.json();
+    expect(publishableKey, "a backend Stripe nyilvános kulcsa").toMatch(/^pk_test_/);
+
+    const paymentIntentId = clientSecret.split("_secret_")[0];
+    const confirm = await api.post(`https://api.stripe.com/v1/payment_intents/${paymentIntentId}/confirm`, {
+        headers: { Authorization: `Bearer ${publishableKey}` },
+        form: { client_secret: clientSecret, payment_method: "pm_card_visa" },
+    });
+    expect(confirm.ok(), `Stripe-megerősítés: ${await confirm.text()}`).toBe(true);
+    expect((await confirm.json()).status).toBe("succeeded");
+
+    const orderRes = await api.post("/api/Order", {
+        headers: bearer(token),
+        data: { billingAddress, paymentIntentId },
+    });
+    expect(orderRes.status(), "rendelés leadása").toBe(200);
+    return orderRes.json();
+}
+
 export async function deleteUser(api, adminToken, userId) {
     await api.delete(`/api/User/${userId}`, { headers: bearer(adminToken) });
 }

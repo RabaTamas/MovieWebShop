@@ -18,6 +18,14 @@ public interface IServiceClients
 {
     Task<List<CatalogMovie>> GetCatalogAsync();
     Task<List<CategoryItem>> GetCategoriesAsync();
+
+    /// <summary>
+    /// A felhasználó által lejátszható filmek azonosítói a Catalog Service
+    /// jogosultságaiból (vásárlás és kifizetett, filmhez kötött aukció is). Null,
+    /// ha a Catalog Service nem elérhető.
+    /// </summary>
+    Task<HashSet<int>?> GetEntitledMovieIdsAsync();
+
     Task<UserOrderContext?> GetUserContextAsync(int userId);
     Task<List<TopMovie>> GetTopMoviesAsync(int count = 5);
     Task<UserInfo?> GetUserInfoAsync(int userId);
@@ -58,6 +66,12 @@ public class ServiceClients : IServiceClients
 
     public async Task<List<CategoryItem>> GetCategoriesAsync()
         => await GetAsync<List<CategoryItem>>("Catalog", "/api/Category") ?? [];
+
+    // A felhasználó tokenjével hívva: a Catalog a saját Entitlements projekciójából válaszol
+    public async Task<HashSet<int>?> GetEntitledMovieIdsAsync()
+        => (await GetAsync<List<EntitledMovie>>("Catalog", "/api/Movie/purchased"))?.Select(m => m.Id).ToHashSet();
+
+    private sealed record EntitledMovie(int Id);
 
     // ── Order Service ─────────────────────────────────────────────────────────
 

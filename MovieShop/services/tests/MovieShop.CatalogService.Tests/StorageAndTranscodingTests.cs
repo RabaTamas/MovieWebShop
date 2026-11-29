@@ -139,7 +139,9 @@ public class TranscodingServiceTests
         Assert.Contains("42_master.m3u8", _uploaded);
         Assert.Contains(_uploaded, f => f.StartsWith("42_720p_") && f.EndsWith(".ts"));
         await _movies.Received(1).UpdateVideoFileNameAsync(42, "42_master.m3u8");
-        File.Delete(source);
+
+        // A letöltött eredeti ideiglenes példánya nem maradhat a konténerben
+        Assert.False(File.Exists(source));
     }
 
     [Fact]

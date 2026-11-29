@@ -2,6 +2,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using MovieShop.OrderService.Data;
 using MovieShop.OrderService.DTOs;
+using MovieShop.OrderService.Models;
 
 namespace MovieShop.OrderService.Services;
 
@@ -23,6 +24,13 @@ public interface IRecommendationService
 /// </summary>
 public class RecommendationService : IRecommendationService
 {
+    /// <summary>
+    /// Csak a teljesített rendelés számít vásárlásnak, a lemondott nem. A monolit (és az első mikroszervizes
+    /// változat) minden rendelést figyelembe vett, így egy lemondott rendelés
+    /// filmje kimaradt az ajánlásokból, és torzította a hasonló vásárlók kiválasztását.
+    /// </summary>
+    private static readonly string Completed = OrderStatus.Completed.ToString();
+
     private readonly OrdersDbContext _db;
 
     public RecommendationService(OrdersDbContext db) => _db = db;
@@ -68,7 +76,7 @@ public class RecommendationService : IRecommendationService
             foreach (var r in result.CollaborativeBased)
             {
                 var price = r.DiscountedPrice ?? r.Price;
-                sb.AppendLine($"- {r.Title} ({string.Join(", ", r.Categories)}) - {price} Ft");
+                sb.AppendLine($"- {r.Title} ({string.Join(", ", r.Categories)}) - {price} Ft | {r.Reason}");
             }
         }
 
@@ -101,6 +109,7 @@ public class RecommendationService : IRecommendationService
 
         // Az eladási darabszám lokális join az OrderMovies táblára
         var orderCounts = await _db.OrderMovies
+            .Where(om => om.Order.Status == Completed)
             .GroupBy(om => om.MovieId)
             .Select(g => new { MovieId = g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.MovieId, x => x.Count);
@@ -130,7 +139,8 @@ public class RecommendationService : IRecommendationService
                 ImageUrl = x.Snapshot.ImageUrl,
                 Categories = x.Snapshot.GetCategories(),
                 Score = x.MatchCount,
-                Reason = $"Because you enjoy {string.Join(", ", purchasedCategories.Take(2))}"
+                // Az indoklás az adott filmnél ténylegesen egyező kategóriákat nevezi meg
+                Reason = $"Because you enjoy {string.Join(", ", x.Snapshot.GetCategories().Where(purchasedCategories.Contains).Take(2))}"
             })
             .ToList();
     }
@@ -147,9 +157,11 @@ public class RecommendationService : IRecommendationService
 
         var similarUserIds = await _db.OrderMovies
             .Include(om => om.Order)
-            .Where(om => purchasedMovieIds.Contains(om.MovieId) && om.Order.UserId != userId)
+            .Where(om => om.Order.Status == Completed
+                         && purchasedMovieIds.Contains(om.MovieId) && om.Order.UserId != userId)
             .GroupBy(om => om.Order.UserId)
-            .Select(g => new { UserId = g.Key, CommonCount = g.Count() })
+            // különböző közös filmek száma: ugyanaz a film két rendelésben nem számít kétszer
+            .Select(g => new { UserId = g.Key, CommonCount = g.Select(om => om.MovieId).Distinct().Count() })
             .OrderByDescending(x => x.CommonCount)
             .Take(20)
             .Select(x => x.UserId)
@@ -160,7 +172,8 @@ public class RecommendationService : IRecommendationService
 
         var candidates = await _db.OrderMovies
             .Include(om => om.Order)
-            .Where(om => similarUserIds.Contains(om.Order.UserId) && !purchasedMovieIds.Contains(om.MovieId))
+            .Where(om => om.Order.Status == Completed
+                         && similarUserIds.Contains(om.Order.UserId) && !purchasedMovieIds.Contains(om.MovieId))
             .GroupBy(om => om.MovieId)
             .Select(g => new
             {
@@ -203,7 +216,7 @@ public class RecommendationService : IRecommendationService
     private Task<List<int>> GetPurchasedMovieIdsAsync(int userId)
         => _db.OrderMovies
             .Include(om => om.Order)
-            .Where(om => om.Order.UserId == userId)
+            .Where(om => om.Order.UserId == userId && om.Order.Status == Completed)
             .Select(om => om.MovieId)
             .Distinct()
             .ToListAsync();

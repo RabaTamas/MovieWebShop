@@ -110,8 +110,8 @@ describe("WatchParty oldal", () => {
 
         act(() => signalr.emit("Play", 100, Date.now()));
         expect(video().currentTime).toBeGreaterThanOrEqual(100);
-        act(() => signalr.emit("Seek", 200, Date.now()));
-        expect(video().currentTime).toBeGreaterThanOrEqual(200);
+        act(() => signalr.emit("Seek", 200, Date.now() - 2000));
+        expect(video().currentTime).toBe(200); // szüneteltetve nincs késleltetés-kompenzáció
         act(() => signalr.emit("Pause", 210));
         expect(video().currentTime).toBe(210);
 

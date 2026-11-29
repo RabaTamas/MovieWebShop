@@ -22,6 +22,8 @@ const Login = () => {
     const [twoFactorRequired, setTwoFactorRequired] = useState(false);
     const [twoFactorUserId, setTwoFactorUserId] = useState('');
     const [twoFactorCode, setTwoFactorCode] = useState('');
+    // Elveszett telefon esetén az egyszer használatos helyreállító kód is elfogadott
+    const [useRecoveryCode, setUseRecoveryCode] = useState(false);
 
     const navigate = useNavigate();
     const { login } = useAuth();
@@ -97,6 +99,15 @@ const Login = () => {
             });
             const data = await response.json();
             if (!response.ok) throw new Error(data.message || 'Google login failed');
+
+            // Bekapcsolt 2FA mellett a Google-bejelentkezés is csak belépőjegyet ad,
+            // a tokenhez ugyanúgy a második lépés kell, mint jelszavas belépésnél
+            if (data.requiresTwoFactor) {
+                setTwoFactorRequired(true);
+                setTwoFactorUserId(data.twoFactorUserId);
+                return;
+            }
+
             login(data);
             navigate('/');
         } catch (err) {
@@ -119,30 +130,65 @@ const Login = () => {
             <AuthLayout
                 icon={ShieldCheck}
                 title="Two-Factor Authentication"
-                description="Open your authenticator app and enter the 6-digit code."
+                description={useRecoveryCode
+                    ? "Enter one of the recovery codes you saved when enabling two-factor authentication."
+                    : "Open your authenticator app and enter the 6-digit code."}
             >
                 {errorAlert}
 
                 <form onSubmit={handleTwoFactorSubmit} className="space-y-5">
                     <div className="space-y-2">
-                        <Label htmlFor="twofactor-code">Authentication Code</Label>
-                        <Input
-                            id="twofactor-code"
-                            type="text"
-                            inputMode="numeric"
-                            autoComplete="one-time-code"
-                            className="h-14 text-center font-mono text-2xl tracking-[0.5em] md:text-2xl"
-                            placeholder="000000"
-                            maxLength={6}
-                            value={twoFactorCode}
-                            onChange={(e) => setTwoFactorCode(e.target.value.replace(/\D/g, ''))}
-                            autoFocus
-                            disabled={loading}
-                        />
+                        {useRecoveryCode ? (
+                            <>
+                                <Label htmlFor="recovery-code">Recovery Code</Label>
+                                <Input
+                                    id="recovery-code"
+                                    type="text"
+                                    autoComplete="off"
+                                    className="h-14 text-center font-mono text-xl md:text-xl"
+                                    placeholder="XXXXX-XXXXX"
+                                    maxLength={20}
+                                    value={twoFactorCode}
+                                    onChange={(e) => setTwoFactorCode(e.target.value.trim())}
+                                    autoFocus
+                                    disabled={loading}
+                                />
+                            </>
+                        ) : (
+                            <>
+                                <Label htmlFor="twofactor-code">Authentication Code</Label>
+                                <Input
+                                    id="twofactor-code"
+                                    type="text"
+                                    inputMode="numeric"
+                                    autoComplete="one-time-code"
+                                    className="h-14 text-center font-mono text-2xl tracking-[0.5em] md:text-2xl"
+                                    placeholder="000000"
+                                    maxLength={6}
+                                    value={twoFactorCode}
+                                    onChange={(e) => setTwoFactorCode(e.target.value.replace(/\D/g, ''))}
+                                    autoFocus
+                                    disabled={loading}
+                                />
+                            </>
+                        )}
                     </div>
-                    <Button type="submit" size="lg" className="w-full" disabled={loading || twoFactorCode.length !== 6}>
+                    <Button
+                        type="submit"
+                        size="lg"
+                        className="w-full"
+                        disabled={loading || (useRecoveryCode ? twoFactorCode.length < 8 : twoFactorCode.length !== 6)}
+                    >
                         {loading && <Spinner />}
                         {loading ? 'Verifying...' : 'Verify'}
+                    </Button>
+                    <Button
+                        type="button"
+                        variant="link"
+                        className="w-full"
+                        onClick={() => { setUseRecoveryCode(!useRecoveryCode); setTwoFactorCode(''); setError(''); }}
+                    >
+                        {useRecoveryCode ? 'Use authenticator app instead' : 'Lost your phone? Use a recovery code'}
                     </Button>
                     <Button
                         type="button"

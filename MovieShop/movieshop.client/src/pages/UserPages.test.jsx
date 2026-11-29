@@ -95,7 +95,7 @@ describe("Orders oldal", () => {
         mockApi({
             "GET /api/Order/user": [
                 { id: 5, orderDate: "2030-01-01T10:00:00Z", status: "Completed", totalPrice: 3000, billingAddress: { street: "Fő utca 1", city: "Budapest", zip: "1111" }, movies: [{ movieId: 1, title: "Matrix", priceAtOrder: 3000 }] },
-                { id: 6, orderDate: "2030-01-02T10:00:00Z", status: "Pending", totalPrice: 1000, movies: [] },
+                { id: 6, orderDate: "2030-01-02T10:00:00Z", status: "Cancelled", totalPrice: 1000, movies: [] },
             ],
         });
         renderWithProviders(<Orders />);
@@ -116,7 +116,7 @@ describe("AdminOrders oldal", () => {
     beforeEach(() => loginAs({ role: "Admin" }));
 
     it("listáz, állapot szerint szűr és a részletekre navigál", async () => {
-        const order = { id: 9, orderDate: "2030-01-01", userName: "neo", userEmail: "neo@zion.io", totalPrice: 2000, status: "Pending" };
+        const order = { id: 9, orderDate: "2030-01-01", userName: "neo", userEmail: "neo@zion.io", totalPrice: 2000, status: "Cancelled" };
         const api = mockApi({
             "GET /api/admin/orders": [order],
             "GET /api/admin/orders/status/Completed": [],
@@ -135,7 +135,7 @@ describe("AdminOrders oldal", () => {
     });
 
     it("sorra kattintva is a részletekre navigál; hibánál üzenet", async () => {
-        const routes = { "GET /api/admin/orders": [{ id: 9, orderDate: "2030-01-01", totalPrice: 1, status: "Failed" }] };
+        const routes = { "GET /api/admin/orders": [{ id: 9, orderDate: "2030-01-01", totalPrice: 1, status: "Cancelled" }] };
         mockApi(routes);
         const first = renderWithProviders(<AdminOrders />, { routes: <Route path="/admin/orders/:id" element={<p>details page</p>} />, route: "/admin/orders", path: "/admin/orders" });
         fireEvent.click(await screen.findByText("#9"));

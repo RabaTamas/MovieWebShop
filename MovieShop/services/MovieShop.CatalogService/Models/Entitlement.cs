@@ -12,7 +12,7 @@ namespace MovieShop.CatalogService.Models;
 ///
 /// Mikroszervizekben ez a lekérdezés az Order Service adatbázisában lenne, vagyis
 /// minden minőségváltásnál hálózati hívás indulna lejátszás közben. Ehelyett a
-/// Catalog az OrderCompleted és AuctionPaid eseményekből előre felépíti ezt a
+/// Catalog az OrderCompleted és OrderRevoked eseményekből előre felépíti ezt a
 /// táblát, így az ellenőrzés egyetlen indexelt, lokális olvasás marad.
 ///
 /// Ez a CQRS olvasási modell (read model) mintája: az írás máshol történik,
@@ -26,10 +26,10 @@ public class Entitlement
     public int UserId { get; set; }
     public int MovieId { get; set; }
 
-    /// <summary>Honnan származik a jogosultság: "Order" vagy "Auction".</summary>
+    /// <summary>Honnan származik a jogosultság: mindig "Order" (megvásárolt film).</summary>
     public string Source { get; set; } = "Order";
 
-    /// <summary>A forrás rendelés vagy aukció azonosítója — visszavonáshoz kell.</summary>
+    /// <summary>A forrás rendelés azonosítója.</summary>
     public int SourceId { get; set; }
 
     public DateTime GrantedAt { get; set; } = DateTime.UtcNow;

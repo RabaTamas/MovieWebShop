@@ -422,9 +422,9 @@ try:
         (ok if wait_until(lambda: movie_id in purchased_ids(base, token)) else bad)(
             f"{name}: Completed állapotban a film megjelent a Saját filmjeim között")
 
-        call(base, "PUT", f"/api/admin/Orders/{order_id}/status", {"status": "Pending"}, admin_token)
+        call(base, "PUT", f"/api/admin/Orders/{order_id}/status", {"status": "Cancelled"}, admin_token)
         (ok if wait_until(lambda: movie_id not in purchased_ids(base, token)) else bad)(
-            f"{name}: Pending-re visszaállítva a hozzáférés megszűnt")
+            f"{name}: Cancelled-re állítva a hozzáférés megszűnt")
 
         status, _ = call(base, "DELETE", f"/api/User/{user_id}", token=admin_token)
         (ok if status == 204 and wait_until(lambda: order_id not in order_ids(base, admin_token)) else bad)(

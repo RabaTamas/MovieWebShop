@@ -29,6 +29,50 @@ public class AuthServiceExtraTests : IDisposable
         Assert.StartsWith("Google login failed", ex.Message);
     }
 
+    private AuthService CreateWithGoogle(string email, bool emailVerified = true)
+        => new(_host.Users, _host.Roles, IdentityHost.Mapper(), _host.Configuration, _host.Publish,
+            (_, _) => Task.FromResult(new Google.Apis.Auth.GoogleJsonWebSignature.Payload { Email = email, EmailVerified = emailVerified }));
+
+    [Fact]
+    public async Task GoogleLogin_WithoutTwoFactor_IssuesToken()
+    {
+        await _host.CreateUserAsync("neo", "neo@zion.io");
+
+        var result = await CreateWithGoogle("neo@zion.io").GoogleLoginAsync("google-id-token");
+
+        Assert.False(result.RequiresTwoFactor);
+        Assert.False(string.IsNullOrEmpty(result.Token));
+    }
+
+    [Fact]
+    public async Task GoogleLogin_WithTwoFactor_RequiresSecondStep()
+    {
+        // A Google-bejelentkezés a jelszót helyettesíti, a második faktort nem
+        var user = await _host.CreateUserAsync("neo", "neo@zion.io");
+        var auth = CreateWithGoogle("neo@zion.io");
+        var setup = await auth.GetTwoFactorSetupAsync(user.Id);
+        await auth.EnableTwoFactorAsync(user.Id, Totp.Compute(setup.SharedKey));
+
+        var first = await auth.GoogleLoginAsync("google-id-token");
+
+        Assert.True(first.RequiresTwoFactor);
+        Assert.True(string.IsNullOrEmpty(first.Token));
+        Assert.False(string.IsNullOrEmpty(first.TwoFactorUserId));
+
+        // A belépőjegy és a hatjegyű kód együtt adja ki a tokent
+        await Assert.ThrowsAsync<ApplicationException>(() => auth.TwoFactorLoginAsync(first.TwoFactorUserId!, "000000"));
+        var second = await auth.TwoFactorLoginAsync(first.TwoFactorUserId!, Totp.Compute(setup.SharedKey));
+        Assert.False(string.IsNullOrEmpty(second.Token));
+    }
+
+    [Fact]
+    public async Task GoogleLogin_UnverifiedEmail_IsRejected()
+    {
+        var ex = await Assert.ThrowsAsync<ApplicationException>(
+            () => CreateWithGoogle("neo@zion.io", emailVerified: false).GoogleLoginAsync("google-id-token"));
+        Assert.Contains("not verified", ex.Message);
+    }
+
     [Fact]
     public async Task AssignRole_CreatesMissingRole_AndUnknownUserIsFalse()
     {
@@ -47,6 +91,9 @@ public class AuthServiceExtraTests : IDisposable
         var setup = await auth.GetTwoFactorSetupAsync(user.Id);
         Assert.Matches("^[A-Z0-9 ]+$", setup.SharedKey);
         await auth.EnableTwoFactorAsync(user.Id, Totp.Compute(setup.SharedKey));
+
+        // Bekapcsolt 2FA mellett új kulcs nem kérhető
+        await Assert.ThrowsAsync<ApplicationException>(() => auth.GetTwoFactorSetupAsync(user.Id));
 
         await Assert.ThrowsAsync<ApplicationException>(() => auth.DisableTwoFactorAsync(user.Id, "000000"));
         await auth.DisableTwoFactorAsync(user.Id, Totp.Compute(setup.SharedKey).Insert(3, " "));
@@ -206,7 +253,7 @@ public class AddressServiceTests : IDisposable
         var a = await Create().CreateAddressAsync(Addr("A"), neo.Id);
         var b = await Create().CreateAddressAsync(Addr("B"), neo.Id);
         _orders.GetAddressUsageAsync(Arg.Any<IEnumerable<int>>())
-            .Returns(new Dictionary<int, AddressUsage> { [a.Id] = new(2, 1) });
+            .Returns(new Dictionary<int, AddressUsage> { [a.Id] = new(2) });
 
         var all = await CreateAdmin().GetAllAddressesAsync();
         Assert.Equal("neo", all[0].UserName);
@@ -214,7 +261,6 @@ public class AddressServiceTests : IDisposable
         Assert.Equal(0, all.Single(x => x.Id == b.Id).BillingOrdersCount);
 
         var one = await CreateAdmin().GetAddressByIdAsync(a.Id);
-        Assert.Equal(1, one.ShippingOrdersCount);
         Assert.Equal(0, (await CreateAdmin().GetAddressByIdAsync(b.Id)).BillingOrdersCount);
         await Assert.ThrowsAsync<KeyNotFoundException>(() => CreateAdmin().GetAddressByIdAsync(999));
     }
@@ -363,7 +409,7 @@ public class ServiceClientTests
     [Fact]
     public async Task OrderClient_ParsesUsage_AndDegradesOnErrors()
     {
-        var ok = Client(FakeHttpHandler.Json("""[{"addressId":1,"billingCount":2,"shippingCount":0},{"addressId":2,"billingCount":0,"shippingCount":0}]"""),
+        var ok = Client(FakeHttpHandler.Json("""[{"addressId":1,"billingCount":2},{"addressId":2,"billingCount":0}]"""),
             h => new OrderServiceClient(h, NullLogger<OrderServiceClient>.Instance));
 
         var usage = await ok.GetAddressUsageAsync([1, 2, 2]);

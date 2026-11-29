@@ -50,15 +50,24 @@ public static class ServiceDefaultsExtensions
                 IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey))
             };
 
-            // A SignalR WebSocket nem tud HTTP-fejlécet küldeni, ezért a hubok
-            // a query stringből olvassák ki a tokent — ugyanúgy, mint a monolitban.
+            // Két helyen nem lehet Authorization fejlécet küldeni, ezért ott a token
+            // a query stringből is elfogadott:
+            //   - a SignalR WebSocket-kapcsolat (hubok) — ugyanúgy, mint a monolitban;
+            //   - a HLS lejátszási listák, ha a böngésző natív HLS-lejátszója (Safari/iOS)
+            //     tölti le őket, mert az a <video> elem kéréseihez nem enged fejlécet adni.
+            // Minden más végponton csak a fejlécben érkező token érvényes.
             options.Events = new JwtBearerEvents
             {
                 OnMessageReceived = context =>
                 {
                     var accessToken = context.Request.Query["access_token"];
-                    if (!string.IsNullOrEmpty(accessToken) &&
-                        context.HttpContext.Request.Path.StartsWithSegments("/hubs"))
+                    var path = context.HttpContext.Request.Path;
+
+                    var isHub = path.StartsWithSegments("/hubs");
+                    var isHlsPlaylist = path.StartsWithSegments("/api/Movie")
+                        && (path.Value?.Contains("/hls-", StringComparison.OrdinalIgnoreCase) ?? false);
+
+                    if (!string.IsNullOrEmpty(accessToken) && (isHub || isHlsPlaylist))
                     {
                         context.Token = accessToken;
                     }

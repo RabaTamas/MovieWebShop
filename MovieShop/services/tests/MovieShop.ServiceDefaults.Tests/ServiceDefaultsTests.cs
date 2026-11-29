@@ -51,6 +51,12 @@ public class ServiceDefaultsTests
         Assert.Equal("abc", await TokenFor("/hubs/auction"));
         Assert.Null(await TokenFor("/api/Movie"));
 
+        // Natív HLS-lejátszó: csak a lejátszásilista-végpontokon
+        Assert.Equal("abc", await TokenFor("/api/Movie/7/hls-master"));
+        Assert.Equal("abc", await TokenFor("/api/Movie/7/hls-quality/720p"));
+        Assert.Null(await TokenFor("/api/Movie/7/stream"));
+        Assert.Null(await TokenFor("/api/Order/hls-master"));
+
         var authz = provider.GetRequiredService<IOptions<AuthorizationOptions>>().Value;
         Assert.NotNull(authz.GetPolicy("RequireAdminRole"));
         Assert.NotNull(authz.GetPolicy("RequireUserRole"));

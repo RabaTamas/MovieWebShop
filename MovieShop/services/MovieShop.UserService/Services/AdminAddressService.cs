@@ -57,7 +57,6 @@ public class AdminAddressService : IAdminAddressService
             if (usage.TryGetValue(address.Id, out var counts))
             {
                 address.BillingOrdersCount = counts.BillingCount;
-                address.ShippingOrdersCount = counts.ShippingCount;
             }
         }
 
@@ -87,7 +86,6 @@ public class AdminAddressService : IAdminAddressService
         if (usage.TryGetValue(addressId, out var counts))
         {
             address.BillingOrdersCount = counts.BillingCount;
-            address.ShippingOrdersCount = counts.ShippingCount;
         }
 
         return address;

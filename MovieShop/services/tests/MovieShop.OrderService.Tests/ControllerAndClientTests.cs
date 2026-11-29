@@ -59,19 +59,39 @@ public class OrderControllerTests
     [Fact]
     public async Task CreateOrder_VerifiesPaymentBeforeCreating()
     {
-        _stripe.ConfirmPaymentIntent("pi_ok").Returns(true);
-        _orders.CreateOrderFromCartAsync(7, Arg.Is<OrderRequestDto>(d => d.PaymentIntentId != "pi_empty")).Returns(new OrderDto { Id = 1 });
+        _stripe.GetSucceededPaymentIntentAsync("pi_ok", 7).Returns(new PaymentIntent { Id = "pi_ok", Amount = 209800 });
+        _stripe.GetSucceededPaymentIntentAsync("pi_empty", 7).Returns(new PaymentIntent { Id = "pi_empty", Amount = 10000 });
+        _orders.CreateOrderFromCartAsync(7, Arg.Any<OrderRequestDto>(), 2098m).Returns(new OrderDto { Id = 1 });
         var c = new OrderController(_orders, _stripe).As(7);
 
+        // A Stripe-nál kifizetett összeg megy tovább a service-nek, ott vetjük össze a kosárral
         Assert.IsType<OkObjectResult>(await c.CreateOrder(new OrderRequestDto { PaymentIntentId = "pi_ok" }));
-        Assert.IsType<OkObjectResult>(await c.CreateOrder(new OrderRequestDto()));
+        await _orders.Received(1).CreateOrderFromCartAsync(7, Arg.Any<OrderRequestDto>(), 2098m);
+
+        // Fizetés nélkül nincs rendelés
+        Assert.IsType<BadRequestObjectResult>(await c.CreateOrder(new OrderRequestDto()));
+        Assert.IsType<BadRequestObjectResult>(await c.CreateOrder(new OrderRequestDto { PaymentIntentId = " " }));
+        await _stripe.DidNotReceive().GetSucceededPaymentIntentAsync(Arg.Is<string>(s => string.IsNullOrWhiteSpace(s)), Arg.Any<int>());
+
+        // Sikertelen, idegen vagy nem létező fizetés
         Assert.IsType<BadRequestObjectResult>(await c.CreateOrder(new OrderRequestDto { PaymentIntentId = "pi_bad" }));
-        Assert.IsType<BadRequestObjectResult>(await c.CreateOrder(new OrderRequestDto { PaymentIntentId = "pi_empty" }));
-        _stripe.ConfirmPaymentIntent("pi_empty").Returns(true);
+
+        // A service elutasítja (pl. az összeg nem fedezi a kosarat)
         Assert.IsType<BadRequestObjectResult>(await c.CreateOrder(new OrderRequestDto { PaymentIntentId = "pi_empty" }));
 
         c.ModelState.AddModelError("BillingAddress", "required");
         Assert.IsType<BadRequestObjectResult>(await c.CreateOrder(new OrderRequestDto()));
+    }
+
+    [Fact]
+    public async Task CreateOrder_RejectsReusedPayment()
+    {
+        _stripe.GetSucceededPaymentIntentAsync("pi_used", 7).Returns(new PaymentIntent { Id = "pi_used", Amount = 99900 });
+        _orders.IsPaymentIntentUsedAsync("pi_used").Returns(true);
+        var c = new OrderController(_orders, _stripe).As(7);
+
+        Assert.IsType<BadRequestObjectResult>(await c.CreateOrder(new OrderRequestDto { PaymentIntentId = "pi_used" }));
+        await _orders.DidNotReceive().CreateOrderFromCartAsync(Arg.Any<int>(), Arg.Any<OrderRequestDto>(), Arg.Any<decimal>());
     }
 
     [Fact]
@@ -90,7 +110,7 @@ public class OrderControllerTests
         Assert.IsType<OkObjectResult>((await admin.GetAllOrders()).Result);
         Assert.IsType<OkObjectResult>((await admin.GetOrder(1)).Result);
         Assert.IsType<NotFoundResult>((await admin.GetOrder(2)).Result);
-        Assert.IsType<OkObjectResult>((await admin.GetOrdersByStatus("Pending")).Result);
+        Assert.IsType<OkObjectResult>((await admin.GetOrdersByStatus("Cancelled")).Result);
         Assert.IsType<OkObjectResult>((await admin.GetOrderStatistics()).Result);
         Assert.IsType<NoContentResult>(await admin.UpdateOrderStatus(1, new UpdateOrderStatusDto { Status = "Completed" }));
         Assert.IsType<NotFoundResult>(await admin.UpdateOrderStatus(2, new UpdateOrderStatusDto { Status = "Completed" }));
@@ -144,16 +164,30 @@ public class OrderControllerTests
     public async Task Payment_AndRecommendations()
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Stripe:PublishableKey"] = "pk_test" }).Build();
-        _stripe.CreatePaymentIntent(1500).Returns("secret");
-        _stripe.CreatePaymentIntent(-1).Returns<string>(_ => throw new StripeException("invalid amount"));
+        _cart.GetCartByUserIdAsync(7).Returns(new ShoppingCartDto
+        {
+            Items = [new ShoppingCartMovieDto { MovieId = 1, PriceAtOrder = 799 }, new ShoppingCartMovieDto { MovieId = 2, PriceAtOrder = 1299 }]
+        });
+        _cart.GetCartByUserIdAsync(8).Returns(new ShoppingCartDto());
+        _cart.GetCartByUserIdAsync(9).Returns(new ShoppingCartDto { Items = [new ShoppingCartMovieDto { MovieId = 3, PriceAtOrder = 50 }] });
+        _stripe.CreatePaymentIntent(2098, 7).Returns("secret");
+        _stripe.CreatePaymentIntent(StripeService.MinimumAmountHuf, 9).Returns("secret_min");
         _stripe.ConfirmPaymentIntent("pi").Returns(true);
         _stripe.ConfirmPaymentIntent("boom").Returns<bool>(_ => throw new Exception("down"));
-        var c = new PaymentController(_stripe, config);
+        var c = new PaymentController(_stripe, _cart, config).As(7);
 
-        var created = await c.CreatePaymentIntent(new CreatePaymentIntentRequest { Amount = 1500 });
+        // Az összeget a szerver a kosárból számolja; a kliens által küldött 1 Ft-ot figyelmen kívül hagyja
+        var created = await c.CreatePaymentIntent(new CreatePaymentIntentRequest { Amount = 1 });
         Assert.Equal("secret", created.Field("clientSecret"));
         Assert.Equal("pk_test", created.Field("publishableKey"));
-        Assert.IsType<BadRequestObjectResult>(await c.CreatePaymentIntent(new CreatePaymentIntentRequest { Amount = -1 }));
+        await _stripe.DidNotReceive().CreatePaymentIntent(1, Arg.Any<int>(), Arg.Any<string>());
+
+        // Üres kosárra nincs fizetés; kis összegnél a Stripe-minimum
+        Assert.IsType<BadRequestObjectResult>(await new PaymentController(_stripe, _cart, config).As(8).CreatePaymentIntent(null));
+        Assert.Equal("secret_min", (await new PaymentController(_stripe, _cart, config).As(9).CreatePaymentIntent(null)).Field("clientSecret"));
+
+        _stripe.CreatePaymentIntent(2098, 7).Returns<string>(_ => throw new StripeException("stripe down"));
+        Assert.IsType<BadRequestObjectResult>(await c.CreatePaymentIntent(null));
         Assert.Equal(true, (await c.VerifyPayment(new VerifyPaymentRequest { PaymentIntentId = "pi" })).Field("success"));
         Assert.IsType<BadRequestObjectResult>(await c.VerifyPayment(new VerifyPaymentRequest { PaymentIntentId = "boom" }));
         Assert.Equal("pk_test", c.GetConfig().Field("publishableKey"));
@@ -178,12 +212,12 @@ public class InternalControllerTests : IDisposable
     }
 
     [Fact]
-    public async Task AddressUsage_CountsBillingAndShipping()
+    public async Task AddressUsage_CountsBillingOrders()
     {
         await using (var ctx = _db.CreateContext())
         {
             ctx.Orders.AddRange(
-                new Order { UserId = 1, BillingAddressId = 10, ShippingAddressId = 11, BillingStreet = "s", BillingCity = "c", BillingZip = "1" },
+                new Order { UserId = 1, BillingAddressId = 11, BillingStreet = "s", BillingCity = "c", BillingZip = "1" },
                 new Order { UserId = 1, BillingAddressId = 10, BillingStreet = "s", BillingCity = "c", BillingZip = "1" });
             await ctx.SaveChangesAsync();
         }
@@ -191,8 +225,8 @@ public class InternalControllerTests : IDisposable
         var usage = (List<AddressUsageDto>)((OkObjectResult)(await Create().GetAddressUsage([10, 11, 12, 10])).Result!).Value!;
 
         Assert.Equal(3, usage.Count);
-        Assert.Equal(new AddressUsageDto(10, 2, 0), usage[0]);
-        Assert.Equal(new AddressUsageDto(11, 0, 1), usage[1]);
+        Assert.Equal(new AddressUsageDto(10, 1), usage[0]);
+        Assert.Equal(new AddressUsageDto(11, 1), usage[1]);
         Assert.Empty((List<AddressUsageDto>)((OkObjectResult)(await Create().GetAddressUsage([])).Result!).Value!);
     }
 
@@ -235,14 +269,20 @@ public class InternalControllerTests : IDisposable
         _db.SeedMovie(3, "Törölt", 100, isDeleted: true);
         _db.SeedOrder(7, OrderStatus.Completed, 1, 2);
         _db.SeedOrder(8, OrderStatus.Completed, 1, 3);
-        _db.SeedOrder(9, OrderStatus.Pending, 1);
+        _db.SeedOrder(9, OrderStatus.Cancelled, 1);
+        // A lemondott rendelések filmje nem számít eladásnak (különben az Inception
+        // 3 darabbal megelőzné a The Matrixot)
+        _db.SeedOrder(10, OrderStatus.Cancelled, 2);
+        _db.SeedOrder(11, OrderStatus.Cancelled, 2);
 
         Assert.Equal([1, 2], ((IEnumerable<int>)((OkObjectResult)await Create().GetPurchasedMovieIds(7)).Value!).Order());
 
         var top = ((System.Collections.IEnumerable)((OkObjectResult)await Create().GetTopMovies(5)).Value!).Cast<object>().ToList();
         Assert.Equal(2, top.Count);
         Assert.Equal("The Matrix", top[0].Prop("title"));
-        Assert.Equal(3, top[0].Prop("orderCount"));
+        Assert.Equal(2, top[0].Prop("orderCount")); // a lemondott rendelés nem számít
+        Assert.Equal("Inception", top[1].Prop("title"));
+        Assert.Equal(1, top[1].Prop("orderCount")); // a két lemondott darab nem számít
         Assert.Equal(799, top[0].Prop("price"));
     }
 
@@ -315,12 +355,38 @@ public class StripeServiceTests : IDisposable
         var handler = FakeHttpHandler.Json("""{"id":"pi_1","object":"payment_intent","client_secret":"pi_1_secret","status":"requires_payment_method"}""");
         UseStripe(handler);
 
-        var secret = await new StripeService(NullLogger<StripeService>.Instance).CreatePaymentIntent(15.5m);
+        var secret = await new StripeService(NullLogger<StripeService>.Instance).CreatePaymentIntent(15.5m, 7);
 
         Assert.Equal("pi_1_secret", secret);
-        var body = await handler.Requests.Single().Content!.ReadAsStringAsync();
+        var body = Uri.UnescapeDataString(await handler.Requests.Single().Content!.ReadAsStringAsync());
         Assert.Contains("amount=1550", body);
         Assert.Contains("currency=huf", body);
+        Assert.Contains("metadata[userId]=7", body);
+    }
+
+    [Fact]
+    public async Task GetSucceededPaymentIntent_ChecksStatusCurrencyAndOwner()
+    {
+        var service = new StripeService(NullLogger<StripeService>.Instance);
+
+        UseStripe(FakeHttpHandler.Json("""{"id":"pi_1","object":"payment_intent","status":"succeeded","amount":99900,"currency":"huf","metadata":{"userId":"7"}}"""));
+        Assert.Equal(99900, (await service.GetSucceededPaymentIntentAsync("pi_1", 7))!.Amount);
+
+        // Másik felhasználó fizetése
+        Assert.Null(await service.GetSucceededPaymentIntentAsync("pi_1", 8));
+
+        UseStripe(FakeHttpHandler.Json("""{"id":"pi_2","object":"payment_intent","status":"processing","amount":99900,"currency":"huf","metadata":{"userId":"7"}}"""));
+        Assert.Null(await service.GetSucceededPaymentIntentAsync("pi_2", 7));
+
+        UseStripe(FakeHttpHandler.Json("""{"id":"pi_3","object":"payment_intent","status":"succeeded","amount":999,"currency":"usd","metadata":{"userId":"7"}}"""));
+        Assert.Null(await service.GetSucceededPaymentIntentAsync("pi_3", 7));
+
+        // Metaadat nélkül létrehozott (pl. a Stripe felületén kézzel indított) fizetés
+        UseStripe(FakeHttpHandler.Json("""{"id":"pi_4","object":"payment_intent","status":"succeeded","amount":99900,"currency":"huf"}"""));
+        Assert.Null(await service.GetSucceededPaymentIntentAsync("pi_4", 7));
+
+        UseStripe(FakeHttpHandler.Json("""{"error":{"type":"invalid_request_error","message":"No such payment_intent"}}""", HttpStatusCode.NotFound));
+        Assert.Null(await service.GetSucceededPaymentIntentAsync("pi_x", 7));
     }
 
     [Fact]

@@ -30,7 +30,7 @@ Diplomatervezési projekt — egy olyan webalkalmazás, amely egyszerre valósí
 - **Elasticsearch-alapú keresés**: teljes szöveges `multi_match` keresés címre és leírásra, `prefix`-alapú autocomplete 350 ms debounce-szal
 - **Bevásárlókosár** a kosárba helyezéskori ár rögzítésével (`PriceAtOrder`), így az árváltozás nem hat vissza a kosárra
 - **Stripe fizetés** `PaymentIntent` API-val — a kártyaadatok soha nem érintik az alkalmazás szerverét (`PaymentElement`, PCI-DSS-kompatibilis)
-- **Rendeléskezelés** állapotgéppel: `Pending → Processing → Shipped → Delivered`, illetve `Cancelled`
+- **Rendeléskezelés**: rendelés csak sikeres, ellenőrzött fizetés után jön létre (`Completed`); az admin lemondhatja (`Cancelled`), ekkor a filmhez a hozzáférés megszűnik
 - **Értékelések** azoktól a felhasználóktól, akik megvásárolták az adott filmet
 - **Soft-delete** a filmeken (`IsDeleted`, `DeletedAt`), hogy a korábbi rendelések hivatkozásai sértetlenek maradjanak
 
@@ -95,7 +95,7 @@ Néhány kiemelt tervezési döntés:
 - **Historikus ár rögzítése.** Az `OrderMovie` és `ShoppingCartMovie` közbenső entitások eltárolják a tranzakció pillanatában érvényes árat, így későbbi árváltozás nem írja felül a múltat.
 - **Migrációk indításkor.** A backend startup során lefuttatja a `Database.MigrateAsync()`-et, majd beveti a szerepköröket és az admin felhasználót ([Program.cs:209-232](MovieShop/MovieShop.Server/Program.cs#L209-L232)) — nincs kézi migrációs lépés a telepítésben.
 - **Egységes design system a frontenden.** A felület Tailwind CSS 4-re és shadcn/ui komponensekre épül (a korábbi Bootstrap sablon teljesen kivezetve). A színek CSS-változóként vannak definiálva ([index.css](MovieShop/movieshop.client/src/index.css)): az alapértelmezés sötét, „mozis" téma borostyán kiemelőszínnel, a navigációs sávban világos módra váltható (a választás `localStorage`-ben marad). Az újrahasznosítható építőelemek a [components/ui](MovieShop/movieshop.client/src/components/ui/) mappában vannak; az üzleti logika és az API-hívások a stílusváltás során nem változtak, így a frontend továbbra is mindkét backenddel (monolit és mikroszervíz) működik. A filmadatlap a `GET /api/Movie/{id}/tmdb` végpontról (mindkét backendben) tölti be a TMDB háttérképeit, galériáját, szereplőit és rendezőjét; a mozgásokat (belebegő címsor, poszterfal, 3D-s kártyadöntés, animált értékelési gyűrű, élő aukciók fénykerete) a Motion könyvtár és CSS keyframe-ek adják, a rendszer „csökkentett mozgás" beállítását tiszteletben tartva.
-- **Streaming két úton.** Az elsődleges út az Azure Blob Storage + SAS URL; emellett fut egy nginx konténer `secure_link` modullal ([nginx-streaming/nginx.conf](MovieShop/nginx-streaming/nginx.conf)), amely aláírt, lejáró URL-ekkel szolgálja ki a lokálisan tárolt fájlokat.
+- **Streaming Azure Blob Storage-ból.** A videók az Azure Blob Storage-ban vannak, a böngésző időkorlátos SAS URL-eken közvetlenül onnan tölti le a szegmenseket. A monolit stackben ezen felül fut egy korábbi fázisból maradt nginx konténer `secure_link` modullal ([nginx-streaming/nginx.conf](MovieShop/nginx-streaming/nginx.conf)), de a lejátszás azt sem használja; a mikroszervizes stackből ki lett véve.
 
 ---
 
@@ -103,9 +103,9 @@ Néhány kiemelt tervezési döntés:
 
 | Réteg | Technológia |
 |---|---|
-| **Frontend** | React 19, Vite 6, React Router 7, Tailwind CSS 4, shadcn/ui (Radix UI primitívek), Motion (animációk), Axios |
+| **Frontend** | React 19, Vite 6, React Router 7, Tailwind CSS 4, shadcn/ui (Radix UI primitívek), Motion (animációk) |
 | **Média / valós idő** | HLS.js, `@microsoft/signalr`, Web Speech API |
-| **Fizetés / UI kiegészítők** | `@stripe/react-stripe-js`, Sonner (toast), lucide-react ikonok, Recharts, `qrcode.react` |
+| **Fizetés / UI kiegészítők** | `@stripe/react-stripe-js`, Sonner (toast), lucide-react ikonok, `qrcode.react` |
 | **Backend** | ASP.NET Core 8 (LTS), C#, Entity Framework Core 9, AutoMapper, Hangfire |
 | **Hitelesítés** | ASP.NET Core Identity, JWT, Google OAuth 2.0, TOTP (RFC 6238) |
 | **Adatbázis** | Microsoft SQL Server 2022 (Code First migrációk) |
@@ -229,8 +229,8 @@ MovieWebShop/
 │   │       ├── components/          # Chatbot, MovieCard, StripeCheckout, PrivateRoute, ...
 │   │       ├── contexts/            # AuthContext
 │   │       └── config/              # API base URL
-│   ├── nginx-streaming/             # nginx secure_link streaming konténer
-│   ├── movie-files/                 # videófájlok (volume mount)
+│   ├── nginx-streaming/             # nginx secure_link streaming konténer (csak a monolit stack)
+│   ├── movie-files/                 # videófájlok (volume mount, csak a monolit stack)
 │   ├── monitoring/                  # Prometheus, Grafana provisioning, k6 szkriptek
 │   └── docker-compose.yml
 └── docs_*.md                        # diplomaterv fejezetei
@@ -356,7 +356,7 @@ az containerapp update -n catalogservice -g movieshop-cloud-rg \
   --min-replicas 0 --max-replicas 1 --cpu 0.25 --memory 0.5Gi
 ```
 
-> A `max-replicas 1` nem véletlen: a Watch Party SignalR hubja is ebben a service-ben fut, és több példányon szétcsúszna.
+> A `max-replicas 1` nem véletlen: a Watch Party SignalR hubja is ebben a service-ben fut, és több példányon szétcsúszna. Ugyanezért fut legfeljebb egy példányban az Auction Service (licit-hub) és a Chat Service (a beszélgetési előzmények a példány memóriájában vannak).
 
 **Automatikus kitelepítés (CD).** A [.github/workflows/cd.yml](.github/workflows/cd.yml) akkor indul, ha a CI a `main` ágon zöld lett:
 

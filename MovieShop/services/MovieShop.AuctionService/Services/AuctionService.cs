@@ -138,6 +138,10 @@ public class AuctionService : IAuctionService
     /// </summary>
     public async Task<BidResult> PlaceBidAsync(int auctionId, int userId, decimal amount)
     {
+        // Az időzített állapotátmenet itt is lefut: egy közben elindult aukcióra
+        // licitálni lehessen akkor is, ha előtte senki nem töltötte be a listát
+        await UpdateAuctionStatusesAsync();
+
         for (var attempt = 0; attempt < 3; attempt++)
         {
             var auction = await _db.Auctions.FirstOrDefaultAsync(a => a.Id == auctionId);
@@ -150,8 +154,10 @@ public class AuctionService : IAuctionService
 
             if (DateTime.UtcNow >= auction.EndsAt)
             {
-                auction.Status = AuctionStatus.Ended;
-                await _db.SaveChangesAsync();
+                // A lezárást (értesítéssel és AuctionEnded eseménnyel együtt) az
+                // állapotátmenet végzi; a licit itt csak elutasul
+                _db.ChangeTracker.Clear();
+                await UpdateAuctionStatusesAsync();
                 return new BidResult { Success = false, Error = "This auction has already ended." };
             }
 
@@ -272,6 +278,8 @@ public class AuctionService : IAuctionService
 
     public async Task<(string clientSecret, string publishableKey)?> CreatePaymentIntentAsync(int auctionId, int userId)
     {
+        await UpdateAuctionStatusesAsync();
+
         var auction = await _db.Auctions.FindAsync(auctionId);
 
         if (auction == null || auction.Status != AuctionStatus.Ended) return null;
@@ -296,24 +304,50 @@ public class AuctionService : IAuctionService
     }
 
     /// <summary>
-    /// A nyertes kifizette a tételt. Ha filmre szólt az aukció, AuctionPaid
-    /// eseményt publikálunk — a Catalog Service ebből ad streamelési jogosultságot.
-    ///
-    /// Figyeld meg, hogy az Auction Service semmit nem tud a streamingről vagy a
-    /// jogosultságokról. Csak annyit közöl, hogy „ezt kifizették"; hogy ebből mi
-    /// következik, az a fogadó service dolga.
+    /// A nyertes kifizette a relikviát. A megnyert relikvia nem jár filmhez való
+    /// hozzáféréssel (az aukció MovieId mezője csak azt jelzi, melyik filmhez
+    /// kapcsolódik a tárgy). Az AuctionPaid esemény jelenleg nem vált ki jogosultságot;
+    /// későbbi bővítéshez (például a kiszállítás indításához) publikálódik.
     /// </summary>
     public async Task<bool> ConfirmPaymentAsync(int auctionId, int userId, string paymentIntentId)
     {
+        await UpdateAuctionStatusesAsync();
+
         var auction = await _db.Auctions.FindAsync(auctionId);
 
         if (auction == null || auction.Status != AuctionStatus.Ended) return false;
         if (auction.CurrentBidderId != userId) return false;
         if (auction.IsPaid) return true;
 
-        var intent = await new PaymentIntentService().GetAsync(paymentIntentId);
-        if (intent.Status != "succeeded")
+        PaymentIntent intent;
+        try
+        {
+            intent = await new PaymentIntentService().GetAsync(paymentIntentId);
+        }
+        catch (StripeException ex)
+        {
+            _logger.LogWarning(ex, "A fizetés lekérdezése sikertelen: {PaymentIntentId}", paymentIntentId);
             return false;
+        }
+
+        // A sikeres állapot önmagában kevés: a fizetésnek pontosan ehhez az aukcióhoz
+        // és ehhez a nyerteshez kell tartoznia (a létrehozáskor ezt a metaadatokba
+        // írjuk), és a végső árat kell fedeznie. Enélkül bármely más, olcsóbb sikeres
+        // fizetés azonosítójával „kifizethető" lenne a relikvia.
+        var metadata = intent.Metadata ?? [];
+        var matches = intent.Status == "succeeded"
+            && string.Equals(intent.Currency, "huf", StringComparison.OrdinalIgnoreCase)
+            && intent.Amount == (long)(auction.CurrentPrice * 100)
+            && metadata.GetValueOrDefault("auctionId") == auctionId.ToString()
+            && metadata.GetValueOrDefault("userId") == userId.ToString();
+
+        if (!matches)
+        {
+            _logger.LogWarning(
+                "Elutasított aukciós fizetés {PaymentIntentId} — aukció: {AuctionId}, felhasználó: {UserId}, állapot: {Status}",
+                paymentIntentId, auctionId, userId, intent.Status);
+            return false;
+        }
 
         auction.IsPaid = true;
         await _db.SaveChangesAsync();
@@ -356,7 +390,18 @@ public class AuctionService : IAuctionService
         if (toActivate.Count == 0 && toEnd.Count == 0)
             return;
 
-        await _db.SaveChangesAsync();
+        try
+        {
+            await _db.SaveChangesAsync();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // Egy párhuzamos kérés ugyanezt az átmenetet már elvégezte (a RowVersion
+            // ütközést jelez). A lezárás értesítését is az a kérés küldi ki — itt
+            // nincs teendő, csak a nyomon követett, elavult állapotot kell eldobni.
+            _db.ChangeTracker.Clear();
+            return;
+        }
 
         // Az értesítés a mentés UTÁN megy ki, hogy a kliens ne lássa korábban a
         // lezárást, mint ahogy az adatbázisban rögzült.

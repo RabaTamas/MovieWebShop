@@ -54,23 +54,45 @@ public class ChatService : IChatService
 
         var history = _conversationService.GetHistory(sessionId, 5);
 
-        var previousContext = ExtractContextFromHistory(history);
-
-        if (IsReferencingPreviousContext(lowerQuestion) && !string.IsNullOrEmpty(previousContext))
-        {
-            question = ReplaceReferences(question, previousContext);
-            lowerQuestion = question.ToLower();
-        }
-
         // A monolit ágankként külön lekérdezést futtatott a filmekre; itt egyetlen
         // hívás hozza a katalógust, és minden ág ebből dolgozik.
         var catalog = await _services.GetCatalogAsync();
 
-        // Konkrét filmre vonatkozó kérdés
-        var movieContext = GetMovieContext(lowerQuestion, catalog);
-        if (!string.IsNullOrEmpty(movieContext))
+        // A kérdésben megnevezett film (elgépelést is tűrve, pl. „Project Hali Mary")
+        var mentionedMovie = MovieTitleMatcher.FindIn(question, catalog);
+
+        // Névmás-feloldás csak akkor, ha a kérdés maga nem nevez meg filmet: a
+        // „Tell me about The Matrix, is it good?" kérdésben az „it" már a The Matrixra
+        // utal, nem egy korábban említett filmre. A korábbi filmet a beszélgetés
+        // üzeneteiben (a felhasználóéiban és az asszisztenséiben is) keressük a katalógus
+        // címei alapján — a modell válaszai a címet ritkán teszik idézőjelbe.
+        if (mentionedMovie == null && IsReferencingPreviousContext(question))
         {
-            var combinedContext = CombineContexts(userContext, movieContext);
+            var previousMovie = FindLastMentionedMovie(history, catalog);
+            if (previousMovie != null)
+            {
+                question = ReplaceReferences(question, previousMovie.Title);
+                lowerQuestion = question.ToLower();
+                mentionedMovie = previousMovie;
+            }
+        }
+
+        var asksRecommendation = !string.IsNullOrEmpty(userId) &&
+            (lowerQuestion.Contains("recommend") || lowerQuestion.Contains("suggest") ||
+             lowerQuestion.Contains("what should i watch") || lowerQuestion.Contains("what should i buy") ||
+             lowerQuestion.Contains("similar") || lowerQuestion.Contains("like what i") ||
+             lowerQuestion.Contains("beyond") || lowerQuestion.Contains("other movie"));
+
+        // A saját magának kért ajánlás („…suggest for me”) a személyre szabott ágra
+        // kerül akkor is, ha filmcímeket is felsorol — az ajánlások oldal „Ask AI”
+        // gombja a már látott ajánlásokat sorolja fel, és ezektől eltérőt kér.
+        if (asksRecommendation && lowerQuestion.Contains("for me"))
+            mentionedMovie = null;
+
+        // Konkrét filmre vonatkozó kérdés
+        if (mentionedMovie != null)
+        {
+            var combinedContext = CombineContexts(userContext, GetMovieContext(mentionedMovie));
             return await AnswerAndRememberAsync(sessionId, question, combinedContext, history);
         }
 
@@ -81,7 +103,8 @@ public class ChatService : IChatService
             var potentialTitle = ExtractPotentialMovieTitle(lowerQuestion);
             if (!string.IsNullOrEmpty(potentialTitle))
             {
-                var exists = catalog.Any(m => m.Title.ToLower().Contains(potentialTitle.ToLower()));
+                var exists = catalog.Any(m => m.Title.ToLower().Contains(potentialTitle.ToLower()))
+                             || MovieTitleMatcher.FindIn(potentialTitle, catalog) != null;
 
                 if (!exists)
                 {
@@ -94,11 +117,7 @@ public class ChatService : IChatService
         }
 
         // Személyre szabott ajánlások
-        if (!string.IsNullOrEmpty(userId) &&
-            (lowerQuestion.Contains("recommend") || lowerQuestion.Contains("suggest") ||
-             lowerQuestion.Contains("what should i watch") || lowerQuestion.Contains("what should i buy") ||
-             lowerQuestion.Contains("similar") || lowerQuestion.Contains("like what i") ||
-             lowerQuestion.Contains("beyond") || lowerQuestion.Contains("other movie")))
+        if (asksRecommendation)
         {
             if (int.TryParse(userId, out _))
             {
@@ -166,13 +185,8 @@ public class ChatService : IChatService
         return match.Success ? match.Groups[1].Value.Trim() : string.Empty;
     }
 
-    private static string GetMovieContext(string question, List<CatalogMovie> movies)
+    private static string GetMovieContext(CatalogMovie foundMovie)
     {
-        var foundMovie = movies.FirstOrDefault(m => question.Contains(m.Title.ToLower()));
-
-        if (foundMovie == null)
-            return string.Empty;
-
         var context = new StringBuilder();
         context.AppendLine($"IMPORTANT: Answer ONLY based on this verified information:");
         context.AppendLine($"Movie: {foundMovie.Title}");
@@ -245,48 +259,35 @@ public class ChatService : IChatService
         return context;
     }
 
-    private static string ExtractContextFromHistory(List<ConversationMessage> history)
+    /// <summary>
+    /// A beszélgetésben utoljára említett katalógusbeli film: a legfrissebb üzenettől
+    /// visszafelé haladva az első, amelyben egy film címe szerepel.
+    /// </summary>
+    private static CatalogMovie? FindLastMentionedMovie(List<ConversationMessage> history, List<CatalogMovie> catalog)
     {
-        var lastMovieMention = history
-            .Where(m => m.Role == "assistant")
-            .SelectMany(m => ExtractMovieTitles(m.Content))
-            .LastOrDefault();
-
-        return lastMovieMention ?? string.Empty;
-    }
-
-    private static List<string> ExtractMovieTitles(string text)
-    {
-        var titles = new List<string>();
-
-        // Minta: "MovieTitle"
-        foreach (Match match in Regex.Matches(text, @"""([^""]+)"""))
-            titles.Add(match.Groups[1].Value);
-
-        // Minta: movie "MovieTitle" vagy film "MovieTitle"
-        foreach (Match match in Regex.Matches(text, @"(?:movie|film)\s+[""']?([A-Z][^.!?,""']+)[""']?", RegexOptions.IgnoreCase))
-            titles.Add(match.Groups[1].Value.Trim());
-
-        return titles.Distinct().ToList();
-    }
-
-    private static bool IsReferencingPreviousContext(string question)
-    {
-        var references = new[] { "it", "that", "this", "the movie", "the film", "that one", "this one" };
-        return references.Any(r => question.Contains(r, StringComparison.OrdinalIgnoreCase));
-    }
-
-    private static string ReplaceReferences(string question, string context)
-    {
-        var lowerQuestion = question.ToLower();
-
-        if (lowerQuestion.Contains("it") || lowerQuestion.Contains("that") || lowerQuestion.Contains("this"))
+        for (var i = history.Count - 1; i >= 0; i--)
         {
-            question = Regex.Replace(question, @"\b(it|that|this)\b", context, RegexOptions.IgnoreCase);
+            var movie = MovieTitleMatcher.FindIn(history[i].Content, catalog);
+            if (movie != null)
+                return movie;
         }
 
-        return question;
+        return null;
     }
+
+    // Csak önálló szóként: a korábbi részszöveg-keresés a „with", „title", „item"
+    // szavakban is „it"-et talált. Hosszabb kifejezés előbb, hogy a „that one"
+    // egészében cserélődjön.
+    private static readonly Regex ReferencePattern = new(
+        @"\b(?:that one|this one|the movie|the film|it|that|this)\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static bool IsReferencingPreviousContext(string question)
+        => ReferencePattern.IsMatch(question);
+
+    /// <summary>Az első hivatkozást cseréli a filmcímre, a többit érintetlenül hagyja.</summary>
+    private static string ReplaceReferences(string question, string context)
+        => ReferencePattern.Replace(question, context, 1);
 
     private async Task<string> GetAIResponseWithContext(string question, string context, List<ConversationMessage> history)
     {
@@ -311,7 +312,6 @@ public class ChatService : IChatService
                     - Payment: Stripe card payment
                     - Digital streaming platform: Instant access after purchase
                     - Watch movies online in My Movies section
-                    - Refunds: 14 days if not watched
                     - Contact: support@movieshop.com
 
                     Answer in English, briefly (max 4-5 sentences).";
@@ -331,30 +331,58 @@ public class ChatService : IChatService
 
             messages.Add(new { role = "user", content = userPrompt });
 
-            var requestBody = new
-            {
-                // A Groq kivezette a llama-3.1-8b-instant modellt, ezért konfigurálható
-                model = _configuration["Groq:ChatModel"] ?? "openai/gpt-oss-20b",
-                messages = messages.ToArray(),
-                max_tokens = 250,
-                temperature = 0.3,
-                top_p = 0.9
-            };
+            // A Groq kivezette a llama-3.1-8b-instant modellt, ezért konfigurálható
+            var model = _configuration["Groq:ChatModel"] ?? "openai/gpt-oss-20b";
 
-            JsonNode response;
-            try
+            // A gpt-oss következtető (reasoning) modell: a tokenkeretből a látható válasz
+            // előtt a belső gondolatmenetére is költ. 250 tokenes keretnél ez a választ
+            // mondat közben elvágta, vagy üresen hagyta. Ezért nagyobb a keret, és a
+            // gondolkodás szintje alacsony — a válasz hosszát a rendszerprompt korlátozza
+            // (legfeljebb 4–5 mondat), nem a tokenkeret.
+            //
+            // A felhasználó mindig teljes választ kapjon: ha a modell a kereten belül nem
+            // fejezte be (finish_reason = "length"), egyszer újrakérdezzük kétszeres
+            // kerettel. Csak ha ez sem elég, adjuk vissza az utolsó teljes mondatig.
+            string? answer = null;
+            foreach (var budget in AnswerTokenBudgets)
             {
-                response = await _groq.SendAsync(requestBody);
+                var requestBody = new Dictionary<string, object>
+                {
+                    ["model"] = model,
+                    ["messages"] = messages.ToArray(),
+                    ["max_tokens"] = budget,
+                    ["temperature"] = 0.3,
+                    ["top_p"] = 0.9
+                };
+                if (IsReasoningModel(model))
+                    requestBody["reasoning_effort"] = "low";
+
+                JsonNode response;
+                try
+                {
+                    response = await _groq.SendAsync(requestBody);
+                }
+                catch (GroqApiException ex)
+                {
+                    _logger.LogError("Groq API error: {Response}", ex.ResponseJson);
+                    return "Sorry, I'm having trouble right now. Email: support@movieshop.com";
+                }
+
+                var choice = response["choices"]?[0];
+                answer = choice?["message"]?["content"]?.GetValue<string>()?.Trim();
+                var finishReason = choice?["finish_reason"]?.GetValue<string>();
+
+                if (finishReason != "length")
+                    break;
+
+                _logger.LogWarning("A válasz {Budget} tokennél elfogyott a keretből", budget);
+                if (budget == AnswerTokenBudgets[^1] && !string.IsNullOrWhiteSpace(answer))
+                    answer = TrimToLastSentence(answer);
             }
-            catch (GroqApiException ex)
-            {
-                _logger.LogError("Groq API error: {Response}", ex.ResponseJson);
-                return "Sorry, I'm having trouble right now. Email: support@movieshop.com";
-            }
 
-            var answer = response["choices"]?[0]?["message"]?["content"]?.GetValue<string>()?.Trim();
-
-            return answer ?? "I couldn't generate a response. Email: support@movieshop.com";
+            return string.IsNullOrWhiteSpace(answer)
+                ? "I couldn't generate a response. Email: support@movieshop.com"
+                : answer;
         }
         catch (Exception ex)
         {
@@ -422,6 +450,22 @@ public class ChatService : IChatService
             _logger.LogError(ex, "Error getting user context");
             return string.Empty;
         }
+    }
+
+    /// <summary>Az első kérés kerete, és a kétszeres keret, ha az első nem volt elég.</summary>
+    private static readonly int[] AnswerTokenBudgets = [1024, 2048];
+
+    private static bool IsReasoningModel(string model)
+        => model.Contains("gpt-oss", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// A válasz levágása az utolsó teljes mondat végéig. Ha nincs benne mondatvég,
+    /// üres szöveget ad (a hívó ilyenkor hibaüzenetet mutat).
+    /// </summary>
+    private static string TrimToLastSentence(string text)
+    {
+        var end = text.LastIndexOfAny(['.', '!', '?']);
+        return end < 0 ? string.Empty : text[..(end + 1)].Trim();
     }
 
     private static string CombineContexts(string userContext, string otherContext)

@@ -310,12 +310,18 @@ public class MovieController : ControllerBase
         var masterContent = "#EXTM3U\n#EXT-X-VERSION:3\n";
         var baseFileName = Path.GetFileNameWithoutExtension(movie.VideoFileName).Replace("_master", "");
 
+        // A natív HLS-lejátszó (Safari/iOS) a tokent a query stringben küldi, és a
+        // minőségenkénti listákat is fejléc nélkül tölti le — ezért nekik is továbbadjuk.
+        var tokenQuery = Request.Query.TryGetValue("access_token", out var token) && !string.IsNullOrEmpty(token)
+            ? $"?access_token={Uri.EscapeDataString(token.ToString())}"
+            : "";
+
         foreach (var resolution in Resolutions)
         {
             if (!await _blobStorage.VideoExistsAsync($"{baseFileName}_{resolution.Name}.m3u8"))
                 continue;
 
-            var proxyUrl = $"{PublicBaseUrl}/api/Movie/{id}/hls-quality/{resolution.Name}";
+            var proxyUrl = $"{PublicBaseUrl}/api/Movie/{id}/hls-quality/{resolution.Name}{tokenQuery}";
             var bandwidth = resolution.Bitrate.Replace("k", "000");
             var width = (int)Math.Round(resolution.Height * 16.0 / 9.0);
 
@@ -332,6 +338,10 @@ public class MovieController : ControllerBase
     {
         if (!await _entitlements.HasAccessAsync(User.GetUserId(), id))
             return StatusCode(403, new { message = "You need to purchase this movie to stream it." });
+
+        // Csak az ismert minőségnevek: a paraméter blobnévbe kerül
+        if (!Resolutions.Any(r => r.Name == quality))
+            return NotFound(new { message = $"Quality {quality} not available." });
 
         var movie = await _movieService.GetMovieByIdAsync(id);
         if (movie == null || string.IsNullOrEmpty(movie.VideoFileName))

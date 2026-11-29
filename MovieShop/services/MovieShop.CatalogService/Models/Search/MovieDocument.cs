@@ -15,6 +15,13 @@ public class MovieDocument
 
     public decimal Price { get; set; }
     public decimal? DiscountedPrice { get; set; }
+
+    /// <summary>
+    /// A ténylegesen fizetendő ár (akciós, ha van). Az ár szerinti rendezés ezt
+    /// használja, ugyanúgy, mint az ársáv-szűrés és az SQL-alapú keresés.
+    /// </summary>
+    public decimal EffectivePrice { get; set; }
+
     public string ImageUrl { get; set; } = string.Empty;
 
     [Keyword]

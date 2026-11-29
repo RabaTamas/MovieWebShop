@@ -189,14 +189,23 @@ public class ElasticsearchService : IElasticsearchService
             : q.MatchAll();
     }
 
+    /// <summary>
+    /// Rendezés, az SQL-alapú kereséssel egyező szabályokkal:
+    /// az ár az akciós ár, ha van; az „értékelés" az értékelések száma, mert a
+    /// Review modellben nincs pontszám. Az EffectivePrice mező egy korábban
+    /// létrehozott indexből hiányozhat — az UnmappedType miatt ilyenkor sem hibázik
+    /// a lekérdezés, a teljes újraindexelés pedig pótolja a mezőt.
+    /// </summary>
     private static IPromise<IList<ISort>> BuildSort(SortDescriptor<MovieDocument> s, string? sort) =>
         sort switch
         {
-            "price-asc" => s.Ascending(f => f.Price),
-            "price-desc" => s.Descending(f => f.Price),
+            "price-asc" => s.Field(f => f.Field(ff => ff.EffectivePrice).Ascending().UnmappedType(FieldType.Double)),
+            "price-desc" => s.Field(f => f.Field(ff => ff.EffectivePrice).Descending().UnmappedType(FieldType.Double)),
             "name-asc" => s.Field(f => f.Field(ff => ff.Title.Suffix("keyword")).Ascending()),
             "name-desc" => s.Field(f => f.Field(ff => ff.Title.Suffix("keyword")).Descending()),
-            "rating-desc" => s.Descending(f => f.AverageRating),
+            "rating-desc" => s
+                .Descending(f => f.ReviewCount)
+                .Field(f => f.Field(ff => ff.Title.Suffix("keyword")).Ascending()),
             _ => s.Descending(SortSpecialField.Score)
         };
 
@@ -207,6 +216,7 @@ public class ElasticsearchService : IElasticsearchService
         Description = movie.Description,
         Price = movie.Price,
         DiscountedPrice = movie.DiscountedPrice,
+        EffectivePrice = movie.DiscountedPrice ?? movie.Price,
         ImageUrl = movie.ImageUrl,
         Categories = movie.Categories.Select(c => c.Name).ToArray(),
         AverageRating = 0, // a Review modellben nincs pontszám mező

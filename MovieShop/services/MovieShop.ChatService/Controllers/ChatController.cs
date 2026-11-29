@@ -115,7 +115,6 @@ public class ChatController : ControllerBase
             { "instant access", "Yes! After purchase, you get instant access to stream your movies." },
             { "how to watch", "Go to 'My Movies' to watch your purchased movies online." },
             { "can download", "Currently we only support online streaming. Downloads are not available." },
-            { "refund", "You can request a refund within 14 days if you haven't watched the movie." },
             { "contact", "Email: support@movieshop.com, Phone: +36 1 234 5678" }
         };
 

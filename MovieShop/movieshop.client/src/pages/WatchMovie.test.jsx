@@ -64,8 +64,16 @@ describe("WatchMovie oldal", () => {
         fireEvent.pause(video());
         await waitFor(() => expect(api.find("POST", "/api/Movie/7/progress")).toHaveLength(1));
         expect(api.find("POST", "/api/Movie/7/progress")[0].body).toEqual({ progressSeconds: 42 });
-        unmount();
+
+        // A lap bezárása (pagehide) is ment, nem csak az alkalmazáson belüli navigáció
+        fireEvent(window, new Event("pagehide"));
         expect(api.find("POST", "/api/Movie/7/progress")).toHaveLength(2);
+        unmount();
+        expect(api.find("POST", "/api/Movie/7/progress")).toHaveLength(3);
+
+        // Lecsatolás után a pagehide már nem küld kérést
+        fireEvent(window, new Event("pagehide"));
+        expect(api.find("POST", "/api/Movie/7/progress")).toHaveLength(3);
     });
 
     it("mentett pozíciótól folytat, és elölről is indítható", async () => {
@@ -124,7 +132,8 @@ describe("WatchMovie oldal", () => {
         const canPlay = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("maybe");
         renderPage();
 
-        await waitFor(() => expect(video()?.src).toBe("https://blob/matrix.m3u8"));
+        // A natív lejátszó nem küld fejlécet, ezért a token a query stringben megy
+        await waitFor(() => expect(video()?.src).toMatch(/^https:\/\/blob\/matrix\.m3u8\?access_token=.+/));
         fireEvent.loadedMetadata(video());
         expect(canPlay).toHaveBeenCalledWith("application/vnd.apple.mpegurl");
         expect(hls.instances).toHaveLength(0);
