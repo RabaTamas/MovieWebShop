@@ -58,8 +58,10 @@ public class ChatService : IChatService
         // hívás hozza a katalógust, és minden ág ebből dolgozik.
         var catalog = await _services.GetCatalogAsync();
 
-        // A kérdésben megnevezett film (elgépelést is tűrve, pl. „Project Hali Mary")
-        var mentionedMovie = MovieTitleMatcher.FindIn(question, catalog);
+        // A kérdésben megnevezett filmek (elgépelést is tűrve, pl. „Project Hali Mary");
+        // egy kérdés több filmre is vonatkozhat, ezért mindegyik adatai a kontextusba kerülnek
+        var mentionedMovies = MovieTitleMatcher.FindAllIn(question, catalog);
+        var mentionedMovie = mentionedMovies.FirstOrDefault();
 
         // Névmás-feloldás csak akkor, ha a kérdés maga nem nevez meg filmet: a
         // „Tell me about The Matrix, is it good?" kérdésben az „it" már a The Matrixra
@@ -74,6 +76,7 @@ public class ChatService : IChatService
                 question = ReplaceReferences(question, previousMovie.Title);
                 lowerQuestion = question.ToLower();
                 mentionedMovie = previousMovie;
+                mentionedMovies = [previousMovie];
             }
         }
 
@@ -92,7 +95,8 @@ public class ChatService : IChatService
         // Konkrét filmre vonatkozó kérdés
         if (mentionedMovie != null)
         {
-            var combinedContext = CombineContexts(userContext, GetMovieContext(mentionedMovie));
+            var movieContext = string.Join("\n", mentionedMovies.Select(GetMovieContext));
+            var combinedContext = CombineContexts(userContext, movieContext);
             return await AnswerAndRememberAsync(sessionId, question, combinedContext, history);
         }
 
@@ -299,7 +303,8 @@ public class ChatService : IChatService
                     1. ONLY answer based on the provided Context data (includes USER PERSONAL DATA if user is logged in)
                     2. NEVER make up or invent information
                     3. If Context shows 'No reviews yet' - say there are NO reviews, don't invent any
-                    4. If a movie is NOT in the Context - say 'We don't have that movie' or 'Let me check our inventory'
+                    4. If the question is about a movie whose data is NOT in the Context, do NOT claim anything about it
+                       (not even that it has no reviews) - ask the user which movie they mean, by its title
                     5. Do NOT hallucinate movie details, reviews, or availability
                     6. Be helpful but HONEST - if you don't know something, say so
                     7. If USER PERSONAL DATA is provided, use it to give personalized answers:

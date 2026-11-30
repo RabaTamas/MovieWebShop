@@ -58,6 +58,41 @@ public static class MovieTitleMatcher
         return best;
     }
 
+    /// <summary>
+    /// A szövegben megnevezett összes katalógusbeli film, előfordulási sorrendben, legfeljebb
+    /// <paramref name="max"/> darab — a „Does Project Hail Mary have reviews? Does The Matrix?"
+    /// kérdés mindkét filmre vonatkozik. Pontos egyezéseket keres; egy cím, amely egy másik
+    /// találat címének része (a „Matrix" a „The Matrix Reloaded"-ben), nem számít külön
+    /// találatnak. Ha nincs pontos egyezés, az elgépelést tűrő <see cref="FindIn"/> egyetlen
+    /// találatát adja vissza.
+    /// </summary>
+    public static List<CatalogMovie> FindAllIn(string text, IReadOnlyCollection<CatalogMovie> catalog, int max = 3)
+    {
+        if (string.IsNullOrWhiteSpace(text) || catalog.Count == 0)
+            return [];
+
+        var normalizedText = $" {Normalize(text)} ";
+
+        var exact = catalog
+            .Where(m => !string.IsNullOrWhiteSpace(m.Title))
+            .Select(m => (Movie: m, Title: Normalize(m.Title)))
+            .Where(x => x.Title.Length > 0 && normalizedText.Contains($" {x.Title} ", StringComparison.Ordinal))
+            .ToList();
+
+        var found = exact
+            .Where(x => !exact.Any(o => o.Title.Length > x.Title.Length && $" {o.Title} ".Contains($" {x.Title} ", StringComparison.Ordinal)))
+            .OrderBy(x => normalizedText.IndexOf($" {x.Title} ", StringComparison.Ordinal))
+            .Select(x => x.Movie)
+            .Take(max)
+            .ToList();
+
+        if (found.Count > 0)
+            return found;
+
+        var fuzzy = FindIn(text, catalog);
+        return fuzzy == null ? [] : [fuzzy];
+    }
+
     /// <summary>Hány karakternyi eltérés megengedett a cím hossza alapján.</summary>
     private static int AllowedDistance(string normalizedTitle) => normalizedTitle.Length switch
     {

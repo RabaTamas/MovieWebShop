@@ -253,6 +253,51 @@ public class ChatServiceTests
     }
 
     [Fact]
+    public async Task FollowUpQuestion_ResolvesTitleFromAgentAnswer()
+    {
+        // Az agent váltását a ChatController menti; a válasz félkövérrel írja a címet
+        _conversations.AddMessage("s1", "user", "Do you have Inception?");
+        _conversations.AddMessage("s1", "assistant", "Yes, **Inception** is available for 1099 Ft.");
+        _conversations.AddMessage("s1", "user", "Search for Project Hail Mary");
+        _conversations.AddMessage("s1", "assistant", "I've searched for **Project Hail Mary** in our catalog.");
+
+        await Create().GetContextualAnswer("Does this movie have any reviews?", "s1");
+
+        var prompt = Groq.LastUserPrompt(_groq);
+        Assert.Contains("Movie: Project Hail Mary", prompt);
+        Assert.Contains("Review by peterparker", prompt);
+    }
+
+    [Fact]
+    public async Task QuestionAboutSeveralMovies_SendsDataOfEach()
+    {
+        await Create().GetContextualAnswer(
+            "Does the Project Hail Mary movie have any reviews? Does The Matrix movie have any reviews?", "s1");
+
+        var prompt = Groq.LastUserPrompt(_groq);
+        Assert.Contains("Movie: Project Hail Mary", prompt);
+        Assert.Contains("Review by peterparker", prompt);
+        Assert.Contains("Movie: The Matrix", prompt);
+        Assert.Contains("Review by neo", prompt);
+    }
+
+    [Fact]
+    public void FindAllIn_ReturnsMoviesInOrder_WithoutTitlesContainedInLongerOnes()
+    {
+        List<CatalogMovie> catalog =
+        [
+            new() { Id = 1, Title = "The Matrix" },
+            new() { Id = 2, Title = "The Matrix Reloaded" },
+            new() { Id = 3, Title = "Inception" }
+        ];
+
+        var found = MovieTitleMatcher.FindAllIn("Compare Inception and The Matrix Reloaded", catalog);
+
+        Assert.Equal([3, 2], found.Select(m => m.Id));
+        Assert.Empty(MovieTitleMatcher.FindAllIn("nothing here", catalog));
+    }
+
+    [Fact]
     public async Task MisspelledTitle_IsStillRecognized()
     {
         await Create().GetContextualAnswer("Does Project Hali Mary have any reviews?", "s1");

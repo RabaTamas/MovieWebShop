@@ -16,17 +16,20 @@ public class ChatController : ControllerBase
     private readonly IChatService _chatService;
     private readonly IAgentService _agentService;
     private readonly IGroqClient _groq;
+    private readonly IConversationService _conversations;
     private readonly ILogger<ChatController> _logger;
 
     public ChatController(
         IChatService chatService,
         IAgentService agentService,
         IGroqClient groq,
+        IConversationService conversations,
         ILogger<ChatController> logger)
     {
         _chatService = chatService;
         _agentService = agentService;
         _groq = groq;
+        _conversations = conversations;
         _logger = logger;
     }
 
@@ -54,6 +57,12 @@ public class ChatController : ControllerBase
             {
                 var userId = int.Parse(userIdStr);
                 var agentResult = await _agentService.ProcessAsync(request.Question, userId, sessionId);
+
+                // Az agent váltása is a beszélgetés része: a „Do you have Inception?” után
+                // a „Does it have reviews?” kérdés csak így tudja, melyik filmre utal az „it”.
+                _conversations.AddMessage(sessionId, "user", request.Question);
+                _conversations.AddMessage(sessionId, "assistant", agentResult.Answer);
+
                 return Ok(new { answer = agentResult.Answer, source = agentResult.Source, action = agentResult.Action, sessionId });
             }
             catch (Exception ex)

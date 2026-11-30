@@ -31,6 +31,7 @@ public class ChatControllerTests
     private readonly IChatService _chat = Substitute.For<IChatService>();
     private readonly IAgentService _agent = Substitute.For<IAgentService>();
     private readonly IGroqClient _groq = Substitute.For<IGroqClient>();
+    private readonly ConversationService _conversations = new();
 
     public ChatControllerTests()
     {
@@ -42,7 +43,7 @@ public class ChatControllerTests
 
     private ChatController Create(bool loggedIn = true)
     {
-        var c = new ChatController(_chat, _agent, _groq, NullLogger<ChatController>.Instance);
+        var c = new ChatController(_chat, _agent, _groq, _conversations, NullLogger<ChatController>.Instance);
         var identity = loggedIn ? new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "7")], "Test") : new ClaimsIdentity();
         c.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(identity) } };
         return c;
@@ -93,6 +94,17 @@ public class ChatControllerTests
     [InlineData("watch")]
     public async Task InformationalQuestions_GoToContextualAnswer(string question)
         => Assert.Equal("AI", Source(await Create().AskQuestion(new ChatRequest { Question = question })));
+
+    [Fact]
+    public async Task AgentExchange_IsStoredInConversationHistory()
+    {
+        await Create().AskQuestion(new ChatRequest { Question = "do you have Inception", SessionId = "s" });
+
+        var history = _conversations.GetHistory("s");
+        Assert.Equal(["user", "assistant"], history.Select(m => m.Role));
+        Assert.Equal("do you have Inception", history[0].Content);
+        Assert.Equal("Agent-válasz", history[1].Content);
+    }
 
     [Fact]
     public async Task AgentIsSkipped_ForAnonymousOrUnconfigured_AndFailsOverToAi()
