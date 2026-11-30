@@ -181,7 +181,8 @@ public class ServiceClientsTests
             {
                 ["Services:CatalogService"] = "http://catalog",
                 ["Services:OrderService"] = "http://order",
-                ["Services:UserService"] = "http://user"
+                ["Services:UserService"] = "http://user",
+                ["InternalApi:Key"] = "internal-test-key"
             }
             : []).Build();
 
@@ -209,6 +210,8 @@ public class ServiceClientsTests
         Assert.Equal("neo", (await c.GetUserInfoAsync(7))!.UserName);
         Assert.Equal(3, (await c.GetAddressesAsync()).Single().Id);
         Assert.All(_requests, r => Assert.Equal("Bearer user-token", r.Request.Headers.Authorization!.ToString()));
+        // A belső végpontok a közös kulcsot is megkapják
+        Assert.All(_requests, r => Assert.Equal("internal-test-key", r.Request.Headers.GetValues("X-Internal-Key").Single()));
     }
 
     [Fact]

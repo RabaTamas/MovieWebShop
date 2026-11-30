@@ -4,6 +4,7 @@ using MovieShop.OrderService.Data;
 using MovieShop.OrderService.DTOs;
 using MovieShop.OrderService.Models;
 using MovieShop.OrderService.Services;
+using MovieShop.ServiceDefaults;
 
 namespace MovieShop.OrderService.Controllers;
 
@@ -11,6 +12,7 @@ namespace MovieShop.OrderService.Controllers;
 /// Service-ek közötti végpontok. A gateway nem teszi közzé őket kifelé.
 /// </summary>
 [ApiController]
+[RequireInternalApiKey]
 [Route("api/internal/orders")]
 public class InternalController : ControllerBase
 {

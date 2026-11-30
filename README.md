@@ -192,6 +192,7 @@ A backend beállításai [appsettings.json](MovieShop/MovieShop.Server/appsettin
 | `Authentication__Google__ClientId` / `__ClientSecret` | Google OAuth |
 | `Stripe__SecretKey` / `Stripe__PublishableKey` | fizetési integráció |
 | `Groq__ApiKey` | AI chatbot és agent |
+| `InternalApi__Key` | mikroszervizek: a szolgáltatások közötti `/api/internal` végpontok közös kulcsa (`X-Internal-Key` fejléc); a felhőben `internal-api-key` titokként, mind az öt szolgáltatásban ugyanazzal az értékkel |
 | `TmdbApi__ApiKey` | filmmetaadatok importja |
 | `AzureBlob__ConnectionString` / `__ContainerName` | videótárolás |
 | `Elasticsearch__Url` | keresőmotor |

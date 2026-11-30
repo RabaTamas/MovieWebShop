@@ -47,6 +47,7 @@ builder.Services.AddHttpClient<IOrderServiceClient, OrderServiceClient>(client =
 {
     client.BaseAddress = new Uri(builder.Configuration["Services:OrderService"] ?? "http://localhost:5203");
     client.Timeout = TimeSpan.FromSeconds(5);
+    InternalApiKey.AddTo(client, builder.Configuration);
 });
 
 // Szinkron REST-kliens az Auction Service felé (felhasználótörlés előtti licit-ellenőrzés)
@@ -54,6 +55,7 @@ builder.Services.AddHttpClient<IAuctionServiceClient, AuctionServiceClient>(clie
 {
     client.BaseAddress = new Uri(builder.Configuration["Services:AuctionService"] ?? "http://localhost:5204");
     client.Timeout = TimeSpan.FromSeconds(5);
+    InternalApiKey.AddTo(client, builder.Configuration);
 });
 
 builder.Services.AddControllers();

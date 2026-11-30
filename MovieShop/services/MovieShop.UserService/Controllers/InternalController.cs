@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MovieShop.Contracts.Events;
 using MovieShop.UserService.Data;
+using MovieShop.ServiceDefaults;
 
 namespace MovieShop.UserService.Controllers;
 
@@ -12,6 +13,7 @@ namespace MovieShop.UserService.Controllers;
 /// kifelé — csak a belső Docker-hálózatról érhetők el.
 /// </summary>
 [ApiController]
+[RequireInternalApiKey]
 [Route("api/internal/users")]
 public class InternalController : ControllerBase
 {
@@ -37,6 +39,7 @@ public class InternalController : ControllerBase
     /// snapshot táblája elveszik), ezzel a végponttal tölthető fel a kiinduló állapot.
     /// </summary>
     [HttpPost("republish")]
+    [AllowWithoutInternalApiKey]
     [Authorize(Roles = "Admin")]
     public async Task<IActionResult> RepublishAll()
     {

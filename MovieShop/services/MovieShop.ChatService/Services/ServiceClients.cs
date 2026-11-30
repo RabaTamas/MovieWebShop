@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using MovieShop.ChatService.Models;
+using MovieShop.ServiceDefaults;
 
 namespace MovieShop.ChatService.Services;
 
@@ -119,6 +120,9 @@ public class ServiceClients : IServiceClients
         var authHeader = _httpContextAccessor.HttpContext?.Request.Headers.Authorization.ToString();
         if (!string.IsNullOrEmpty(authHeader) && authHeader.StartsWith("Bearer "))
             client.DefaultRequestHeaders.Authorization = AuthenticationHeaderValue.Parse(authHeader);
+
+        // A belső (/api/internal) végpontok csak a közös kulccsal szolgálnak ki
+        InternalApiKey.AddTo(client, _config);
 
         return client;
     }

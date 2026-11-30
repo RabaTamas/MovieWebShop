@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MovieShop.AuctionService.Data;
+using MovieShop.ServiceDefaults;
 
 namespace MovieShop.AuctionService.Controllers;
 
@@ -8,6 +9,7 @@ namespace MovieShop.AuctionService.Controllers;
 /// Service-ek közötti végpontok. A gateway nem teszi közzé őket kifelé.
 /// </summary>
 [ApiController]
+[RequireInternalApiKey]
 [Route("api/internal/auctions")]
 public class InternalController : ControllerBase
 {

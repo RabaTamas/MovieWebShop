@@ -124,6 +124,7 @@ services:
       - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT:-Development}
       - ConnectionStrings__DefaultConnection=Server=ms-database;Database=MovieShop.Users;User Id=sa;Password=${SA_PASSWORD:-YourStrong@Password123};TrustServerCertificate=True;MultipleActiveResultSets=true;
       - Jwt__Key=${JWT_KEY:-Dev_a8f5f167f44f4964e6c998dee827110c_MovieShop_SecretKey_2025}
+      - InternalApi__Key=${INTERNAL_API_KEY:-Dev_internal_key_MovieShop_2026}
       - Jwt__Issuer=${JWT_ISSUER:-MovieShop}
       - Jwt__Audience=${JWT_AUDIENCE:-MovieShopClient}
       - Authentication__Google__ClientId=${GOOGLE_CLIENT_ID}
@@ -160,6 +161,7 @@ services:
       - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT:-Development}
       - ConnectionStrings__DefaultConnection=Server=ms-database;Database=MovieShop.Catalog;User Id=sa;Password=${SA_PASSWORD:-YourStrong@Password123};TrustServerCertificate=True;MultipleActiveResultSets=true;
       - Jwt__Key=${JWT_KEY:-Dev_a8f5f167f44f4964e6c998dee827110c_MovieShop_SecretKey_2025}
+      - InternalApi__Key=${INTERNAL_API_KEY:-Dev_internal_key_MovieShop_2026}
       - Jwt__Issuer=${JWT_ISSUER:-MovieShop}
       - Jwt__Audience=${JWT_AUDIENCE:-MovieShopClient}
       - RabbitMq__Host=rabbitmq
@@ -195,6 +197,7 @@ services:
       - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT:-Development}
       - ConnectionStrings__DefaultConnection=Server=ms-database;Database=MovieShop.Orders;User Id=sa;Password=${SA_PASSWORD:-YourStrong@Password123};TrustServerCertificate=True;MultipleActiveResultSets=true;
       - Jwt__Key=${JWT_KEY:-Dev_a8f5f167f44f4964e6c998dee827110c_MovieShop_SecretKey_2025}
+      - InternalApi__Key=${INTERNAL_API_KEY:-Dev_internal_key_MovieShop_2026}
       - Jwt__Issuer=${JWT_ISSUER:-MovieShop}
       - Jwt__Audience=${JWT_AUDIENCE:-MovieShopClient}
       - RabbitMq__Host=rabbitmq
@@ -226,6 +229,7 @@ services:
       - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT:-Development}
       - ConnectionStrings__DefaultConnection=Server=ms-database;Database=MovieShop.Auctions;User Id=sa;Password=${SA_PASSWORD:-YourStrong@Password123};TrustServerCertificate=True;MultipleActiveResultSets=true;
       - Jwt__Key=${JWT_KEY:-Dev_a8f5f167f44f4964e6c998dee827110c_MovieShop_SecretKey_2025}
+      - InternalApi__Key=${INTERNAL_API_KEY:-Dev_internal_key_MovieShop_2026}
       - Jwt__Issuer=${JWT_ISSUER:-MovieShop}
       - Jwt__Audience=${JWT_AUDIENCE:-MovieShopClient}
       - RabbitMq__Host=rabbitmq
@@ -255,6 +259,7 @@ services:
     environment:
       - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT:-Development}
       - Jwt__Key=${JWT_KEY:-Dev_a8f5f167f44f4964e6c998dee827110c_MovieShop_SecretKey_2025}
+      - InternalApi__Key=${INTERNAL_API_KEY:-Dev_internal_key_MovieShop_2026}
       - Jwt__Issuer=${JWT_ISSUER:-MovieShop}
       - Jwt__Audience=${JWT_AUDIENCE:-MovieShopClient}
       - RabbitMq__Host=rabbitmq

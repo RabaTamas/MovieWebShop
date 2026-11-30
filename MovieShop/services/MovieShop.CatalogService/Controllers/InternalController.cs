@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MovieShop.CatalogService.Data;
 using MovieShop.CatalogService.Services;
+using MovieShop.ServiceDefaults;
 
 namespace MovieShop.CatalogService.Controllers;
 
@@ -10,6 +11,7 @@ namespace MovieShop.CatalogService.Controllers;
 /// Service-ek közötti végpontok. A gateway nem teszi közzé őket kifelé.
 /// </summary>
 [ApiController]
+[RequireInternalApiKey]
 [Route("api/internal/catalog")]
 public class InternalController : ControllerBase
 {
@@ -35,6 +37,7 @@ public class InternalController : ControllerBase
     /// kezdeti állapotra az Order és az Auction Service MovieSnapshot táblája.
     /// </summary>
     [HttpPost("republish")]
+    [AllowWithoutInternalApiKey]
     [Authorize(Roles = "Admin")]
     public async Task<IActionResult> RepublishAll()
     {
