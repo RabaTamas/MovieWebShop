@@ -175,7 +175,6 @@ private string? CheckFAQ(string question)
         { "instant access", "Yes! After purchase, you get instant access to stream your movies." },
         { "how to watch", "Go to 'My Movies' to watch your purchased movies online." },
         { "can download", "Currently we only support online streaming. Downloads are not available." },
-        { "refund", "You can request a refund within 14 days if you haven't watched the movie." },
         { "contact", "Email: support@movieshop.com, Phone: +36 1 234 5678" }
     };
 
@@ -469,7 +468,6 @@ private async Task<string> GetAIResponseWithContext(string question, string cont
             - Payment: Stripe card payment
             - Digital streaming platform: Instant access after purchase
             - Watch movies online in My Movies section
-            - Refunds: 14 days if not watched
             - Contact: support@movieshop.com
 
             Answer in English, briefly (max 4-5 sentences).";

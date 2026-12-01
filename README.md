@@ -410,20 +410,20 @@ docker run --rm -i --network movieshop-ms_movieshop-ms-network \
   -e BASE=http://gateway:8080 -e VUS=30 grafana/k6 run - < browse-and-buy.js
 ```
 
-A [k6 forgatókönyv](MovieShop/monitoring/k6/browse-and-buy.js) azt csinálja, amit egy valódi felhasználó: főoldal, kategóriaszűrés, értékelések, keresés, aukciók, kosár — a lépések között gondolkodási idővel. **30 párhuzamos felhasználó, 5 perc** (1 perc felfutás, 3 perc tartás, 1 perc leállás), 687 teljes látogatás:
+A [k6 forgatókönyv](MovieShop/monitoring/k6/browse-and-buy.js) azt csinálja, amit egy valódi felhasználó: főoldal, kategóriaszűrés, értékelések, keresés, aukciók, kosár — a lépések között gondolkodási idővel. **30 párhuzamos felhasználó, 5 perc** (1 perc felfutás, 3 perc tartás, 1 perc leállás), 691 teljes látogatás:
 
 | Kérések | Válaszidő átlag | p95 | p99 | Hibaarány |
 |---|---|---|---|---|
-| 4810 db (14,8 /mp, csúcson 25,2) | 62 ms | 142 ms | 291 ms | **0,00%** |
+| 4838 db (16,0 /mp, csúcson 26,3) | 44 ms | 103 ms | 431 ms | **0,00%** |
 
 Service-enkénti bontásban:
 
 | Service | p95 | átlag | kérés/mp | processzor | memória |
 |---|---|---|---|---|---|
-| gateway | 0,126 s | 53 ms | 15,7 | 0,134 mag | 212 MiB |
-| catalogservice | 0,126 s | 46 ms | 11,0 | 0,272 mag | 397 MiB |
-| auctionservice | 0,088 s | 33 ms | 2,1 | 0,089 mag | 264 MiB |
-| orderservice | 0,059 s | 21 ms | 2,1 | 0,149 mag | 261 MiB |
+| gateway | 0,124 s | 44 ms | 19,6 | 0,095 mag | 162 MiB |
+| catalogservice | 0,124 s | 46 ms | 13,9 | 0,128 mag | 377 MiB |
+| auctionservice | 0,045 s | 17 ms | 2,7 | 0,067 mag | 253 MiB |
+| orderservice | 0,085 s | 24 ms | 2,8 | 0,103 mag | 279 MiB |
 
 Épp ezért a bontásért érdemes a megfigyelés:
 
