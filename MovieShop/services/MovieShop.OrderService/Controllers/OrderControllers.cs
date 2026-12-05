@@ -180,7 +180,10 @@ public class PaymentController : ControllerBase
             if (cart.Items.Count == 0)
                 return BadRequest(new { error = "The cart is empty." });
 
-            var amount = StripeService.ChargeAmount(cart.Items.Sum(i => i.PriceAtOrder));
+            var amount = cart.Items.Sum(i => i.PriceAtOrder);
+            if (!StripeService.MeetsMinimum(amount))
+                return BadRequest(new { error = $"The minimum order value is {StripeService.MinimumAmountHuf} Ft." });
+
             var clientSecret = await _stripeService.CreatePaymentIntent(amount, userId);
 
             return Ok(new

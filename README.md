@@ -106,7 +106,7 @@ Néhány kiemelt tervezési döntés:
 | **Frontend** | React 19, Vite 6, React Router 7, Tailwind CSS 4, shadcn/ui (Radix UI primitívek), Motion (animációk) |
 | **Média / valós idő** | HLS.js, `@microsoft/signalr`, Web Speech API |
 | **Fizetés / UI kiegészítők** | `@stripe/react-stripe-js`, Sonner (toast), lucide-react ikonok, `qrcode.react` |
-| **Backend** | ASP.NET Core 8 (LTS), C#, Entity Framework Core 9, AutoMapper, Hangfire |
+| **Backend** | ASP.NET Core 10 (LTS) a mikroszervizekben (a kiindulási monolit ASP.NET Core 8), C#, Entity Framework Core 10, AutoMapper, Hangfire |
 | **Hitelesítés** | ASP.NET Core Identity, JWT, Google OAuth 2.0, TOTP (RFC 6238) |
 | **Adatbázis** | Microsoft SQL Server 2022 (Code First migrációk) |
 | **Keresés** | Elasticsearch 7.17 + NEST kliens |
@@ -123,7 +123,7 @@ Néhány kiemelt tervezési döntés:
 ### Előfeltételek
 
 - Docker Desktop *(a teljes stackhez)*
-- .NET 8 SDK vagy újabb és Node.js 20+ *(lokális fejlesztéshez)*
+- .NET 10 SDK és Node.js 20+ *(lokális fejlesztéshez)*
 
 ### A) Teljes stack Docker Composeval — ajánlott
 
@@ -410,20 +410,20 @@ docker run --rm -i --network movieshop-ms_movieshop-ms-network \
   -e BASE=http://gateway:8080 -e VUS=30 grafana/k6 run - < browse-and-buy.js
 ```
 
-A [k6 forgatókönyv](MovieShop/monitoring/k6/browse-and-buy.js) azt csinálja, amit egy valódi felhasználó: főoldal, kategóriaszűrés, értékelések, keresés, aukciók, kosár — a lépések között gondolkodási idővel. **30 párhuzamos felhasználó, 5 perc** (1 perc felfutás, 3 perc tartás, 1 perc leállás), 691 teljes látogatás:
+A [k6 forgatókönyv](MovieShop/monitoring/k6/browse-and-buy.js) azt csinálja, amit egy valódi felhasználó: főoldal, kategóriaszűrés, értékelések, keresés, aukciók, kosár — a lépések között gondolkodási idővel. **30 párhuzamos felhasználó, 5 perc** (1 perc felfutás, 3 perc tartás, 1 perc leállás), 705 teljes látogatás (.NET 10):
 
 | Kérések | Válaszidő átlag | p95 | p99 | Hibaarány |
 |---|---|---|---|---|
-| 4838 db (16,0 /mp, csúcson 26,3) | 44 ms | 103 ms | 431 ms | **0,00%** |
+| 4936 db (16,4 /mp, csúcson 26,3) | 28 ms | 80 ms | 150 ms | **0,00%** |
 
 Service-enkénti bontásban:
 
 | Service | p95 | átlag | kérés/mp | processzor | memória |
 |---|---|---|---|---|---|
-| gateway | 0,124 s | 44 ms | 19,6 | 0,095 mag | 162 MiB |
-| catalogservice | 0,124 s | 46 ms | 13,9 | 0,128 mag | 377 MiB |
-| auctionservice | 0,045 s | 17 ms | 2,7 | 0,067 mag | 253 MiB |
-| orderservice | 0,085 s | 24 ms | 2,8 | 0,103 mag | 279 MiB |
+| gateway | 0,105 s | 27 ms | 19,6 | 0,065 mag | 152 MiB |
+| catalogservice | 0,109 s | 31 ms | 14,4 | 0,101 mag | 279 MiB |
+| auctionservice | 0,021 s | 9 ms | 2,8 | 0,028 mag | 217 MiB |
+| orderservice | 0,015 s | 7 ms | 2,8 | 0,025 mag | 221 MiB |
 
 Épp ezért a bontásért érdemes a megfigyelés:
 

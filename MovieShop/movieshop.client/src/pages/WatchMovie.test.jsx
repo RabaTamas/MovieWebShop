@@ -51,8 +51,10 @@ describe("WatchMovie oldal", () => {
 
         player.levels[2].bitrate = 5_000_000;
         act(() => player.emit("hlsLevelSwitched", { level: 2 }));
+        // Hálózati hibánál (például lejárt SAS-cím) friss lejátszási listát kér
+        const loads = player.loadSource.mock.calls.length;
         act(() => player.emit("hlsError", { fatal: true, type: "networkError" }));
-        expect(player.startLoad).toHaveBeenCalled();
+        expect(player.loadSource.mock.calls.length).toBe(loads + 1);
         act(() => player.emit("hlsError", { fatal: true, type: "mediaError" }));
         expect(player.recoverMediaError).toHaveBeenCalled();
         act(() => player.emit("hlsError", { fatal: false }));

@@ -8,6 +8,7 @@ import { useAuth } from '../contexts/AuthContext';
 import API_BASE_URL from '../config/api';
 import Hls from 'hls.js';
 import * as signalR from '@microsoft/signalr';
+import { createHlsUrlRefresh, attachMp4UrlRefresh } from '../services/streamRefresh';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -90,6 +91,16 @@ const WatchParty = () => {
             hlsRef.current = hls;
             hls.loadSource(streamingData.url);
             hls.attachMedia(video);
+            // Lejárt SAS-cím esetén friss lejátszási listát kér, és ugyanonnan folytatja
+            const refreshUrls = createHlsUrlRefresh(hls, video, streamingData.url);
+            hls.on(Hls.Events.ERROR, (_event, data) => {
+                if (!data.fatal) return;
+                if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+                    if (!refreshUrls()) hls.destroy();
+                } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+                    hls.recoverMediaError();
+                }
+            });
         } else if (streamingData.isHls && streamingData.url) {
             // Natív HLS (Safari/iOS): fejléc helyett query stringben megy a token
             const sep = streamingData.url.includes('?') ? '&' : '?';
@@ -98,13 +109,22 @@ const WatchParty = () => {
             video.src = streamingData.url;
         }
 
+        // Az MP4 aláírt címe 1 óra után lejár: hiba esetén friss címet kér
+        const detachMp4Refresh = streamingData.isHls ? null : attachMp4UrlRefresh(video, async () => {
+            const res = await fetch(`${API_BASE_URL}/api/Movie/${movieId}/stream`, {
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+            return res.ok ? (await res.json()).url : null;
+        });
+
         return () => {
+            detachMp4Refresh?.();
             if (hlsRef.current) {
                 hlsRef.current.destroy();
                 hlsRef.current = null;
             }
         };
-    }, [streamingData, token, phase]);
+    }, [streamingData, token, phase, movieId]);
 
     // Host: broadcast play/pause/seek events to all guests
     useEffect(() => {

@@ -77,6 +77,17 @@ describe("Cart oldal", () => {
         expect(assign).toHaveBeenCalledWith("/my-movies");
     });
 
+    it("a Stripe-minimum (175 Ft) alatti kosárra nem indít fizetést, és nem terhel többet", async () => {
+        const api = mockApi(baseRoutes({ "GET /api/ShoppingCart": { items: [{ movieId: 3, title: "Short", priceAtOrder: 150 }] } }));
+        const user = userEvent.setup();
+        renderWithProviders(<Cart />);
+        await waitFor(() => expect(screen.getByLabelText("City")).toHaveValue("Budapest"));
+
+        await user.click(screen.getByRole("button", { name: /Proceed to Payment/ }));
+        expect(toast.error).toHaveBeenCalledWith("The minimum order value is 175 Ft.");
+        expect(api.find("POST", "/api/Payment/create-payment-intent")).toHaveLength(0);
+    });
+
     it("fizetési hibák és a fizetés megszakítása", async () => {
         const routes = baseRoutes({
             "POST /api/Payment/create-payment-intent": { status: 400, body: { error: "Amount too small" } },

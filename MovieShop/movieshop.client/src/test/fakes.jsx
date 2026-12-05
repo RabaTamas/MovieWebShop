@@ -98,7 +98,7 @@ export const hls = {
 };
 
 class FakeHls {
-    static Events = { MANIFEST_PARSED: "hlsManifestParsed", ERROR: "hlsError", LEVEL_SWITCHED: "hlsLevelSwitched" };
+    static Events = { MANIFEST_PARSED: "hlsManifestParsed", ERROR: "hlsError", LEVEL_SWITCHED: "hlsLevelSwitched", FRAG_LOADED: "hlsFragLoaded" };
     static ErrorTypes = { NETWORK_ERROR: "networkError", MEDIA_ERROR: "mediaError", OTHER_ERROR: "otherError" };
     static isSupported() {
         return hls.supported;
@@ -117,6 +117,13 @@ class FakeHls {
     }
     on(event, handler) {
         (this.handlers[event] ??= []).push(handler);
+    }
+    once(event, handler) {
+        const wrapper = (...args) => {
+            this.handlers[event] = this.handlers[event].filter((h) => h !== wrapper);
+            handler(...args);
+        };
+        this.on(event, wrapper);
     }
     emit(event, data = {}) {
         this.handlers[event]?.forEach((h) => h(event, data));

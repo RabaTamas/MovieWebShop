@@ -14,6 +14,9 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Separator } from "@/components/ui/separator";
 import { EmptyState, PageContainer, PageHeader } from "@/components/ui/page";
 
+// A Stripe által elfogadott legkisebb forintos terhelés (docs.stripe.com/currencies)
+const STRIPE_MINIMUM_HUF = 175;
+
 const Cart = () => {
     const { token } = useAuth();
     const [items, setItems] = useState([]);
@@ -110,9 +113,14 @@ const Cart = () => {
             return;
         }
 
+        // A Stripe legkisebb forintos terhelése 175 Ft; ennél kisebb kosárra nem indul fizetés
+        if (total < STRIPE_MINIMUM_HUF) {
+            toast.error(`The minimum order value is ${STRIPE_MINIMUM_HUF} Ft.`);
+            return;
+        }
+
         try {
-            // Stripe minimum amount check (minimum 100 HUF)
-            const testAmount = Math.max(total, 100);
+            const testAmount = total;
 
             const response = await fetch(`${API_BASE_URL}/api/Payment/create-payment-intent`, {
                 method: 'POST',

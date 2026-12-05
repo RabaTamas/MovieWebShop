@@ -26,8 +26,11 @@ public class StripeService : IStripeService
 {
     public const string Currency = "huf";
 
-    /// <summary>A Stripe által elfogadott legkisebb terhelés forintban.</summary>
-    public const int MinimumAmountHuf = 100;
+    /// <summary>
+    /// A Stripe által elfogadott legkisebb terhelés forintban (docs.stripe.com/currencies).
+    /// Ennél kisebb kosárra nem indul fizetés: a különbözetet nem terheljük a vásárlóra.
+    /// </summary>
+    public const int MinimumAmountHuf = 175;
 
     private const string UserIdMetadataKey = "userId";
 
@@ -36,10 +39,10 @@ public class StripeService : IStripeService
     public StripeService(ILogger<StripeService> logger) => _logger = logger;
 
     /// <summary>
-    /// A kosár végösszegéből a ténylegesen terhelendő összeg. A fizetés létrehozása
-    /// és a rendelés ellenőrzése is ezt használja, így a kettő nem csúszhat el.
+    /// Fizethető-e a kosár: a végösszeg legalább a Stripe-minimum. A terhelt összeg mindig
+    /// pontosan a kosár végösszege; a fizetés indítása és a rendelés ellenőrzése is ezt használja.
     /// </summary>
-    public static int ChargeAmount(int cartTotal) => Math.Max(cartTotal, MinimumAmountHuf);
+    public static bool MeetsMinimum(int cartTotal) => cartTotal >= MinimumAmountHuf;
 
     public async Task<string> CreatePaymentIntent(decimal amount, int userId, string currency = Currency)
     {

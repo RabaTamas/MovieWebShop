@@ -171,7 +171,6 @@ public class OrderControllerTests
         _cart.GetCartByUserIdAsync(8).Returns(new ShoppingCartDto());
         _cart.GetCartByUserIdAsync(9).Returns(new ShoppingCartDto { Items = [new ShoppingCartMovieDto { MovieId = 3, PriceAtOrder = 50 }] });
         _stripe.CreatePaymentIntent(2098, 7).Returns("secret");
-        _stripe.CreatePaymentIntent(StripeService.MinimumAmountHuf, 9).Returns("secret_min");
         _stripe.ConfirmPaymentIntent("pi").Returns(true);
         _stripe.ConfirmPaymentIntent("boom").Returns<bool>(_ => throw new Exception("down"));
         var c = new PaymentController(_stripe, _cart, config).As(7);
@@ -182,9 +181,11 @@ public class OrderControllerTests
         Assert.Equal("pk_test", created.Field("publishableKey"));
         await _stripe.DidNotReceive().CreatePaymentIntent(1, Arg.Any<int>(), Arg.Any<string>());
 
-        // Üres kosárra nincs fizetés; kis összegnél a Stripe-minimum
+        // Üres kosárra és a Stripe-minimum (175 Ft) alatti kosárra nincs fizetés, és nincs túlszámlázás sem
         Assert.IsType<BadRequestObjectResult>(await new PaymentController(_stripe, _cart, config).As(8).CreatePaymentIntent(null));
-        Assert.Equal("secret_min", (await new PaymentController(_stripe, _cart, config).As(9).CreatePaymentIntent(null)).Field("clientSecret"));
+        var tooSmall = await new PaymentController(_stripe, _cart, config).As(9).CreatePaymentIntent(null);
+        Assert.Contains("175", Assert.IsType<BadRequestObjectResult>(tooSmall).Value!.ToString());
+        await _stripe.DidNotReceive().CreatePaymentIntent(Arg.Any<decimal>(), 9, Arg.Any<string>());
 
         _stripe.CreatePaymentIntent(2098, 7).Returns<string>(_ => throw new StripeException("stripe down"));
         Assert.IsType<BadRequestObjectResult>(await c.CreatePaymentIntent(null));

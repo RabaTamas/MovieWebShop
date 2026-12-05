@@ -6,6 +6,7 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import API_BASE_URL from '../config/api';
 import Hls from 'hls.js';
+import { createHlsUrlRefresh, attachMp4UrlRefresh } from '../services/streamRefresh';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -171,6 +172,8 @@ const WatchMovie = () => {
                 hlsRef.current = hls;
                 hls.loadSource(streamingData.url);
                 hls.attachMedia(video);
+                // Lejárt SAS-cím esetén friss lejátszási listát kér, és ugyanonnan folytatja
+                const refreshUrls = createHlsUrlRefresh(hls, video, streamingData.url);
 
                 hls.on(Hls.Events.MANIFEST_PARSED, () => {
                     console.log('HLS manifest loaded, adaptive streaming ready');
@@ -184,8 +187,8 @@ const WatchMovie = () => {
                         console.error('HLS fatal error:', data);
                         switch (data.type) {
                             case Hls.ErrorTypes.NETWORK_ERROR:
-                                console.log('Network error, trying to recover...');
-                                hls.startLoad();
+                                console.log('Network error, refreshing the signed URLs...');
+                                if (!refreshUrls()) hls.destroy();
                                 break;
                             case Hls.ErrorTypes.MEDIA_ERROR:
                                 console.log('Media error, trying to recover...');
@@ -243,6 +246,14 @@ const WatchMovie = () => {
             video.load();
         }
 
+        // Az MP4 aláírt címe 1 óra után lejár: hiba esetén friss címet kér, és ugyanonnan folytatja
+        const detachMp4Refresh = streamingData.isHls ? null : attachMp4UrlRefresh(video, async () => {
+            const res = await fetch(`${API_BASE_URL}/api/Movie/${movieId}/stream`, {
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+            return res.ok ? (await res.json()).url : null;
+        });
+
         // Pozíció visszaállítás - savedProgressRef-et olvas, nem state-et!
         const onMetadataLoaded = () => {
             if (savedProgressRef.current > 5) {
@@ -272,6 +283,7 @@ const WatchMovie = () => {
                 hlsRef.current.destroy();
                 hlsRef.current = null;
             }
+            detachMp4Refresh?.();
             video.removeEventListener('loadedmetadata', onMetadataLoaded);
             video.removeEventListener('pause', onPause);
             window.removeEventListener('pagehide', onPageHide);
@@ -279,7 +291,7 @@ const WatchMovie = () => {
             saveProgress(true, video); // keepalive=true: navigáláskor is lefut
             video.pause();
         };
-    }, [streamingData, token]); // savedProgress NINCS itt - ref-et használunk helyette
+    }, [streamingData, token, movieId]); // savedProgress NINCS itt - ref-et használunk helyette
 
     // Handle HLS manual quality selection
     useEffect(() => {

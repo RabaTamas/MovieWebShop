@@ -102,15 +102,15 @@ public class OrderServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task CreateOrder_SmallCart_IsChargedTheStripeMinimum()
+    public async Task CreateOrder_PaidAmountMustEqualTheCartTotal_NoMinimumSurcharge()
     {
         _db.SeedMovie(1, "Short", price: 50);
         await PutInCartAsync(1);
 
-        var order = await CreateService().CreateOrderFromCartAsync(UserId, Request(), paidAmount: StripeService.MinimumAmountHuf);
-
-        Assert.NotNull(order);
-        Assert.Equal(50, order.TotalPrice);
+        // A Stripe-minimumra kerekített (túlszámlázott) fizetésből nem jön létre rendelés
+        Assert.Null(await CreateService().CreateOrderFromCartAsync(UserId, Request(), paidAmount: StripeService.MinimumAmountHuf));
+        Assert.True(StripeService.MeetsMinimum(StripeService.MinimumAmountHuf));
+        Assert.False(StripeService.MeetsMinimum(StripeService.MinimumAmountHuf - 1));
     }
 
     [Fact]

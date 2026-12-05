@@ -1,7 +1,7 @@
 # Többfázisú build: az SDK image csak fordításra kell, a futtatáshoz elég a runtime.
 # A build kontextusa a services/ mappa, mert a projekt hivatkozik a megosztott
 # MovieShop.Contracts és MovieShop.ServiceDefaults könyvtárakra.
-FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 
 # Előbb csak a projektfájlok másolása — így a NuGet-visszaállítás rétege
@@ -18,7 +18,7 @@ COPY MovieShop.CatalogService/ MovieShop.CatalogService/
 
 RUN dotnet publish MovieShop.CatalogService/MovieShop.CatalogService.csproj -c Release -o /app/publish --no-restore
 
-FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS final
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
 
 # A Catalog Service az egyetlen, amelyik FFmpeg-et futtat: a feltöltött videót
 # HLS szegmensekre kódolja át (TranscodingService). A többi service runtime

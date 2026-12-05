@@ -85,11 +85,11 @@ public class OrderService : IOrderService
             return null;
 
         var cartTotal = cartDto.Items.Sum(i => i.PriceAtOrder);
-        if (paidAmount != StripeService.ChargeAmount(cartTotal))
+        if (paidAmount != cartTotal)
         {
             _logger.LogWarning(
                 "A kifizetett összeg ({Paid}) nem egyezik a kosár összegével ({Expected}), felhasználó: {UserId}",
-                paidAmount, StripeService.ChargeAmount(cartTotal), userId);
+                paidAmount, cartTotal, userId);
             return null;
         }
 
